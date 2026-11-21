@@ -174,6 +174,12 @@ try {
   // it, and an offer that arrives late would otherwise be taken for the new one — presenting to a
   // replaced offer is rightly refused, and the host would never be verified (flaky in CI).
   await host.wait('auth');
+  // Not about the open room, but it needs a verifier: "Vor Ort" with nothing exchanged checks
+  // nobody, so the server refuses it and the room keeps its config.
+  host.send({ type: 'set-config', mode: 'inperson', requestedAttrs: [], disclosedAttrs: [], openRoom: false });
+  const refused = await host.wait('error', (m) => m.code === 'inperson-needs-data', 5000).catch(() => null);
+  check('"Vor Ort" with nothing exchanged is refused', !!refused && host.last('status').mode !== 'inperson',
+    'an in-person check with nothing to check was accepted');
   const offersBeforeHost = new Set(offers.keys());
   host.send({ type: 'set-config', mode: 'chat', requestedAttrs: ATTRS, disclosedAttrs: ATTRS, openRoom: true });
   const hostAuth = await host.wait('auth', (m) => !offersBeforeHost.has(String(m.uri).split('/').pop()));

@@ -1929,6 +1929,16 @@ wss.on('connection', (ws, request) => {
         }
         throw e;
       }
+      // "Vor Ort" is a check and nothing else: with neither side showing anything, nobody is
+      // checked and the result would read "Ausweis geprüft" over nothing. Refused, not narrowed —
+      // the page keeps its last accepted state (see the client's syncInPersonMinimum, which never
+      // sends this). Not on an instance without a verifier, where both sides are anonymous by force.
+      const nextMode = isMode(msg.mode) ? msg.mode : room.mode;
+      if (nextMode === 'inperson' && !VERIFIER_OFF
+        && !requiresWalletPresentation(nextRequest) && !requiresWalletPresentation(enforceHostDisclosure(nextDisclose) as SemanticAttr[])) {
+        send(ws, { type: 'error', code: 'inperson-needs-data', message: '"Vor Ort" checks at least one attribute' });
+        return;
+      }
       if (isMode(msg.mode)) room.mode = msg.mode;
       room.openRoom = isMultiParty() && msg.openRoom === true; // late-join multi-guest room
       room.requestedAttrs = nextRequest;

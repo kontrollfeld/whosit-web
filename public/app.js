@@ -594,8 +594,42 @@ function applyVerifierMode() {
     onConfigChange();
   }
 }
+/**
+ * "Vor Ort" is a check and nothing else: with neither side showing anything there is nothing to
+ * see, and the result card would say "Ausweis geprüft" over an empty list. So at least one
+ * direction carries an attribute. The "nothing" choice of one side is locked while the other side
+ * is "nothing" too, with a line saying why; the server holds the same rule (set-config). Not on an
+ * instance without a verifier, where both sides are anonymous by force.
+ */
+const inPersonNeedsData = () => mode === 'inperson' && !verifierOff;
+function syncInPersonMinimum() {
+  const need = inPersonNeedsData();
+  const lockRequestAnon = need && discloseMode === 'anon';
+  const lockDiscloseAnon = need && requestMode === 'anon';
+  for (const [btn, lock] of [[requestSeg.querySelector('[data-request="anon"]'), lockRequestAnon], [discloseSeg.querySelector('[data-disclose="anon"]'), lockDiscloseAnon]]) {
+    if (!btn || verifierOff) continue;
+    btn.toggleAttribute('data-locked', lock);
+    if (lock) { btn.setAttribute('aria-disabled', 'true'); btn.title = t('Bei „Vor Ort“ wird mindestens eine Angabe geprüft'); }
+    else { btn.removeAttribute('aria-disabled'); btn.removeAttribute('title'); }
+  }
+  const hr = $('inperson-min-request'), hd = $('inperson-min-disclose');
+  if (hr) hr.hidden = !lockRequestAnon;
+  if (hd) hd.hidden = !lockDiscloseAnon;
+}
+/** "Vor Ort" with nothing exchanged — switched to with both sides on "nothing", or the last tick
+ *  taken away: ask the guest for the family name, as "Daten abfragen" does by itself. */
+function ensureInPersonExchange() {
+  if (!inPersonNeedsData()) return;
+  const { requestedAttrs, disclosedAttrs } = currentAttrs();
+  if (requestedAttrs.length || disclosedAttrs.length) return;
+  requestMode = 'data';
+  requestSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.request === 'data'));
+  requestExtra.hidden = false;
+  if (attrsChecked('request').length === 0) { const cb = document.getElementById('request-family_name'); if (cb) cb.checked = true; }
+}
 function setDiscloseMode(m) {
   if (verifierOff && m !== 'anon') return; // locked: see applyVerifierMode
+  if (m === 'anon' && inPersonNeedsData() && requestMode === 'anon') return; // see syncInPersonMinimum
   discloseMode = m;
   discloseSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.disclose === m));
   discloseListEl.hidden = m === 'anon';
@@ -604,6 +638,7 @@ function setDiscloseMode(m) {
 }
 function setRequestMode(m) {
   if (verifierOff && m !== 'anon') return;
+  if (m === 'anon' && inPersonNeedsData() && discloseMode === 'anon') return; // see syncInPersonMinimum
   requestMode = m;
   requestSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.request === m));
   requestExtra.hidden = m === 'anon';
@@ -669,6 +704,7 @@ function applyServerConfig(msg) {
   discloseListEl.hidden = discloseMode === 'anon';
   updatePreview(msg.requestedAttrs, msg.disclosedAttrs);
   syncPresetChips();
+  syncInPersonMinimum();
 }
 // A selection of nothing but derived attributes is not a valid request — it would mean a
 // wallet prompt that asks for no claim. The server treats it as a violation; rather than
@@ -730,8 +766,10 @@ function onConfigChange() {
   // re-ticked checkbox IS the feedback — same as the existing empty-selection guards. A
   // status-bar message would be pointless: the set-config below triggers a status
   // broadcast that overwrites it within milliseconds.
+  ensureInPersonExchange();
   ensureWalletAttr('request');
   ensureWalletAttr('disclose');
+  syncInPersonMinimum();
   const { requestedAttrs, disclosedAttrs } = currentAttrs();
   updatePreview(requestedAttrs, disclosedAttrs);
   syncPresetChips();
@@ -1654,6 +1692,11 @@ function handle(msg) {
     // The room config is UNCHANGED, so re-render the setup from the last accepted state
     // rather than leaving the checkboxes showing something that was never applied.
     case 'error':
+      if (msg.code === 'inperson-needs-data') {
+        setStatus('Bei „Vor Ort“ wird mindestens eine Angabe geprüft');
+        if (lastStatusMsg) applyServerConfig(lastStatusMsg);
+        break;
+      }
       if (msg.code === 'policy_violation') {
         const rejected = Array.isArray(msg.rejected) ? msg.rejected : [];
         // Name withdrawn attributes explicitly: "no longer exists" is different information from

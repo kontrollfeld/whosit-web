@@ -211,6 +211,8 @@
           <button type="button" data-disclose="anon" data-i18n>Anonym bleiben</button>
           <button type="button" data-disclose="data" class="active" data-i18n>Daten teilen</button>
         </div>
+        <!-- "Vor Ort" with nothing exchanged checks nobody (app.js syncInPersonMinimum). -->
+        <p class="hint inperson-min" id="inperson-min-disclose" hidden data-i18n>Bei „Vor Ort“ wird mindestens eine Angabe geprüft. Weil du nichts abfragst, zeigst du etwas von dir.</p>
         <div class="attr-list" id="disclose-list" hidden></div>
       </div>
 
@@ -220,6 +222,7 @@
           <button type="button" data-request="anon" data-i18n>Nichts abfragen</button>
           <button type="button" data-request="data" class="active" data-i18n>Daten abfragen</button>
         </div>
+        <p class="hint inperson-min" id="inperson-min-request" hidden data-i18n>Bei „Vor Ort“ wird mindestens eine Angabe geprüft. Weil du anonym bleibst, fragst du deinen Gast nach etwas.</p>
         <div id="request-extra">
           <!-- Only the operator's named picks (ui.schnellwahl, renderPresets). With the four rows of the
                standard policy, built-in shortcuts just ticked the same boxes a second time. -->
