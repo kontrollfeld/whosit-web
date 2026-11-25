@@ -96,10 +96,15 @@ console.log('pure functions');
   check('collect: EUDI_VERIFIER=none asks nobody', off.verifier === 'none' && off.problems.length === 0 && off.tenant === null);
   const soon = statusLogLines({ ...failing, problems: [], accessCertificate: { name: 'X', subject: null, issuer: null, notAfter: new Date(Date.now() + 5 * 86400000).toISOString(), fingerprint: null } });
   check('log: an access certificate running out is warned about', soon.some((l) => l.includes('expires in 5 day')), soon.join(' | '));
+  const reg = (source, days) => statusLogLines({ ...failing, problems: [], registrationCertificate: { source, name: 'X', intermediary: null, purpose: null, claims: [], expiresAt: new Date(Date.now() + days * 86400000).toISOString() } });
+  const hub = reg('registrar', 10);
+  check('log: a registration certificate from the EUDI Hub is warned about 30 days ahead (nothing renews it)', hub.some((l) => l.includes('expires in 10 day') && l.includes('EUDI Hub')), hub.join(' | '));
+  check('log: an imported one says where a new one comes from', reg('imported', -1).some((l) => l.includes('EXPIRED') && l.includes('import a new one')), reg('imported', -1).join(' | '));
+  check('log: a registration certificate with time left is not warned about', !reg('registrar', 90).some((l) => l.includes('registration certificate') && l.startsWith('⚠️')), reg('registrar', 90).join(' | '));
 }
 
 // ------------------------------------------------------------ server ----
-console.log('server against a fake EUDIPLO 9.1');
+console.log('server against a fake EUDIPLO 10.1');
 const configs = new Map();
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 const readBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => r(b)); });
@@ -110,13 +115,14 @@ const verifier = http.createServer(async (req, res) => {
   if (p.startsWith('/api/') && p !== '/api/oauth2/token') seenAuth.add(req.headers.authorization || '');
   if (req.method === 'POST' && p === '/api/verifier/config') {
     const body = JSON.parse((await readBody(req)) || '{}');
-    // Like EUDIPLO with a registrar: the certificate is issued from the query and cached.
-    configs.set(body.id, { ...body, registrationCertCache: { jwt: jwtFor(WRPRC), source: 'registrar', expiresAt: WRPRC.exp } });
+    // EUDIPLO 10 keeps the certificate in the config's registration_cert. The JWT stands in for
+    // the one an operator requests for this config from the EUDI Hub.
+    configs.set(body.id, { ...body, registration_cert: { ...(body.registration_cert ?? {}), jwt: jwtFor(WRPRC) } });
     return json(res, 200, { ok: true });
   }
   const one = p.match(/^\/api\/verifier\/config\/(.+)$/);
   if (req.method === 'GET' && one) return configs.has(one[1]) ? json(res, 200, configs.get(one[1])) : json(res, 404, {});
-  if (req.method === 'GET' && p === '/api/version') return json(res, 200, { version: '9.1.0' });
+  if (req.method === 'GET' && p === '/api/version') return json(res, 200, { version: '10.1.0' });
   if (req.method === 'GET' && p === '/api/key-chain') {
     return json(res, 200, [{ id: 'k1', usageType: 'access', activeCertificate: { pem: PEM, subject: 'whosit verifier test', notAfter: '2036-10-19T13:54:34.000Z' } }]);
   }
@@ -155,13 +161,13 @@ try {
     check('one line', raw.trim().split('\n').length === 1);
     check('no secret in the file', !raw.includes('muster-secret') && !raw.includes('tenant-token'));
     check('scope config registered at startup, before any call', configs.size === 1 && [...configs.keys()][0].startsWith('pid_req_'), [...configs.keys()].join(','));
-    check('verifier host, version and tenant', st.host === `127.0.0.1:${VERIFIER_PORT}` && st.version === '9.1.0' && st.tenant === 'muster-tenant' && st.defaultTenant === false, JSON.stringify(st));
+    check('verifier host, version and tenant', st.host === `127.0.0.1:${VERIFIER_PORT}` && st.version === '10.1.0' && st.tenant === 'muster-tenant' && st.defaultTenant === false, JSON.stringify(st));
     check('access certificate from the key chain', st.accessCertificate?.name === 'Kontrollfeld GmbH' && st.accessCertificate.fingerprint === '047ded1ab43c9632', JSON.stringify(st.accessCertificate));
-    check('registration certificate from the config cache', st.registrationCertificate?.source === 'registrar' && st.registrationCertificate.name === 'Muster Immobilien GmbH' && st.registrationCertificate.intermediary === 'Kontrollfeld GmbH', JSON.stringify(st.registrationCertificate));
+    check('registration certificate held by EUDIPLO for the config', st.registrationCertificate?.source === 'registrar' && st.registrationCertificate.name === 'Muster Immobilien GmbH' && st.registrationCertificate.intermediary === 'Kontrollfeld GmbH', JSON.stringify(st.registrationCertificate));
     check('requested attributes are the policy\'s', Array.isArray(st.attributes?.requested) && st.attributes.requested.includes('given_name'), JSON.stringify(st.attributes));
     check('no problems', st.problems.length === 0, JSON.stringify(st.problems));
     check('every lookup carried the tenant token', [...seenAuth].every((a) => a === 'Bearer tenant-token') && seenAuth.size === 1, [...seenAuth].join(','));
-    check('summary in the log', appLog.join('').includes('Verifier status: EUDIPLO 9.1.0'), appLog.join('').slice(-1500));
+    check('summary in the log', appLog.join('').includes('Verifier status: EUDIPLO 10.1.0'), appLog.join('').slice(-1500));
   }
 } finally {
   if (app) { try { process.kill(-app.pid, 'SIGTERM'); } catch {} }

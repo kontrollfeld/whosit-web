@@ -128,13 +128,16 @@ const server = http.createServer(async (req, res) => {
     const body = JSON.parse((await readBody(req)) || '{}');
     const bad = dcqlViolation(body?.dcql_query);
     if (bad) return json(res, 400, { error: `${bad} (EUDIPLO 8 schema)` });
+    // Like EUDIPLO 10: registration_cert takes jwt, purpose and privacy_policy, nothing else.
+    const rc = body?.registration_cert;
+    const rcUnknown = rc && typeof rc === 'object' ? Object.keys(rc).filter((k) => !['jwt', 'purpose', 'privacy_policy'].includes(k)) : [];
+    if (rcUnknown.length) return json(res, 400, { error: `registration_cert: unrecognized keys: ${rcUnknown.join(',')}` });
     if (body?.id && body?.dcql_query) configs.set(body.id, body.dcql_query);
     return json(res, 200, { ok: true });
   }
-
-  // The app checks once that the tenant has a registrar configuration, because EUDIPLO
-  // otherwise drops the registration certificate silently (see src/registration-cert.ts).
-  if (req.method === 'GET' && p === '/api/registrar/config') return json(res, 200, { registrarUrl: 'mock' });
+  // The app reads a config back before saving it, so as not to drop a registration certificate
+  // EUDIPLO holds for it. The dummy holds none.
+  if (req.method === 'GET' && /^\/api\/verifier\/config\/[^/]+$/.test(p)) return json(res, 404, { error: 'not found' });
 
   if (req.method === 'POST' && p === '/api/verifier/offer') {
     const body = JSON.parse((await readBody(req)) || '{}');

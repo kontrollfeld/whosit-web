@@ -49,7 +49,7 @@ console.log('1. coverage check');
   let j = {};
   try { j = JSON.parse(r.out); } catch {}
   check('key order irrelevant, DCQL-only fields ignored', j.same === 0, r.out || r.err);
-  check('a missing intent_to_retain still matches (EUDIPLO 9 compares paths; Hub certificates carry no flag)', j.noRetainFlag === 0, r.out);
+  check('a missing intent_to_retain still matches (EUDIPLO 9 and 10 compare paths; Hub certificates carry no flag)', j.noRetainFlag === 0, r.out);
   check('no credentials claim covers nothing', j.none === 1, r.out);
   check('an empty query needs no coverage', j.empty === 0, r.out);
 }
@@ -84,16 +84,23 @@ console.log('3. helper output covers what is sent');
     import { buildDcql, selectedProfiles } from './src/credential-profiles';
     (async () => {
     const bodies = [];
+    // What EUDIPLO holds per config id (registration_cert), e.g. a certificate from the EUDI Hub.
+    const stored = JSON.parse(process.env.STORED || '{}');
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith('/api/oauth2/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
       if (String(url).endsWith('/api/verifier/config')) { bodies.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); }
-      if (String(url).endsWith('/api/registrar/config')) return new Response('{}', { status: 200 });
+      const prefix = 'http://verifier.test/api/verifier/config/';
+      if (String(url).startsWith(prefix) && (!init?.method || init.method === 'GET')) {
+        if (process.env.READ_FAILS) return new Response('{}', { status: 500 });
+        const id = decodeURIComponent(String(url).slice(prefix.length));
+        return stored[id] ? new Response(JSON.stringify({ id, registration_cert: stored[id] }), { status: 200 }) : new Response('{}', { status: 404 });
+      }
       return new Response('{}', { status: 404 });
     };
     const res = {};
     try { await ensureVerifierConfig('pid1', buildDcql(selectedProfiles(), ['given_name', 'family_name']), 'pid'); res.pid = 'ok'; } catch (e) { res.pid = 'threw:' + e.message; }
     try { await ensureVerifierConfig('cat1', { credentials: [{ id: 'w', format: 'dc+sd-jwt', meta: { vct_values: ['x'] }, claims: [{ path: ['a'] }] }] }, 'catalog'); res.cat = 'ok'; } catch (e) { res.cat = 'threw:' + e.message; }
-    res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, body: b.registration_cert?.body, access: b.accessKeyChainId }));
+    res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId }));
     console.log(JSON.stringify(res));
     })();`;
   const egressEnv = { EUDIPLO_BASE_URL: 'http://verifier.test', EUDIPLO_CLIENT_ID: 'tenant', EUDIPLO_CLIENT_SECRET: 's' };
@@ -110,8 +117,27 @@ console.log('3. helper output covers what is sent');
   let z = {};
   try { z = JSON.parse(none.out.split('\n').pop()); } catch {}
   const zp = z.bodies?.find((b) => b.id === 'pid1');
-  check('without a JWT the PID config asks EUDIPLO to issue one (purpose only)', z.pid === 'ok' && !zp?.cert && zp?.body?.purpose?.[0]?.content?.length > 0 && !('credentials' in (zp?.body ?? {})), none.out || none.err);
-  check('…and a catalog config carries no spec', !z.bodies?.find((b) => b.id === 'cat1')?.body, none.out);
+  check('without any certificate the PID config carries purpose only (for the EUDI Hub request)', z.pid === 'ok' && !zp?.cert && zp?.spec?.purpose?.[0]?.content?.length > 0 && !('body' in (zp?.spec ?? {})), none.out || none.err);
+  check('…and the log names the config without a certificate', /pid1 has NO registration certificate/.test(none.err), none.err.slice(0, 300));
+  check('…and a catalog config leaves the field out', z.bodies?.some((b) => b.id === 'cat1') && z.bodies.find((b) => b.id === 'cat1').spec === undefined, none.out);
+
+  console.log('4a. certificate held by EUDIPLO (EUDI Hub)');
+  const hub = cert;
+  const kept = tsx(code, { ...egressEnv, STORED: JSON.stringify({ pid1: { jwt: hub, purpose: [{ lang: 'de', content: 'Hub' }], privacy_policy: 'https://example.org/p' } }) });
+  let k = {};
+  try { k = JSON.parse(kept.out.split('\n').pop()); } catch {}
+  const kp = k.bodies?.find((b) => b.id === 'pid1');
+  check('a stored certificate that covers the query is sent back unchanged (a save without it would delete it)', k.pid === 'ok' && kp?.jwt === hub && kp?.spec?.purpose?.[0]?.content === 'Hub' && kp?.spec?.privacy_policy === 'https://example.org/p', kept.out || kept.err);
+  check('…and no warning', !/NO registration certificate/.test(kept.err), kept.err.slice(0, 300));
+  const stale = tsx(code, { ...egressEnv, STORED: JSON.stringify({ pid1: { jwt: jwtFor({ credentials: [] }) }, cat1: { jwt: jwtFor({ credentials: [] }) } }) });
+  let st = {};
+  try { st = JSON.parse(stale.out.split('\n').pop()); } catch {}
+  check('a stored certificate that no longer covers the PID query is refused, by name', String(st.pid).startsWith('threw:') && /EUDI Hub/.test(st.pid) && !st.bodies?.some((b) => b.id === 'pid1'), stale.out || stale.err);
+  check('…for a catalog query it is removed (null), not kept unchecked', st.cat === 'ok' && st.bodies?.find((b) => b.id === 'cat1')?.spec === null, stale.out || stale.err);
+  const unread = tsx(code, { ...egressEnv, READ_FAILS: '1' });
+  let u = {};
+  try { u = JSON.parse(unread.out.split('\n').pop()); } catch {}
+  check('if the read-back fails, the config is saved without the field (EUDIPLO keeps what it holds)', u.pid === 'ok' && u.bodies?.find((b) => b.id === 'pid1')?.spec === undefined && /Could not read verifier config pid1 back \(HTTP 500\)/.test(unread.err), unread.out || unread.err);
   check('without an own certificate the config id is the shared one', z.bodies?.some((b) => b.id === 'pid1') && !z.bodies?.some((b) => b.access), none.out);
 
   console.log('4b. access certificate per instance');
@@ -127,7 +153,7 @@ console.log('3. helper output covers what is sent');
   check('an invalid key chain id is refused', String(x.pid).startsWith('threw:'), bad.out || bad.err);
 
   // statusCheckMode: omitted by default, sent on every config when set, dropped when invalid.
-  const modeCode = code.replace("res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, body: b.registration_cert?.body, access: b.accessKeyChainId }));",
+  const modeCode = code.replace("res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId }));",
     "res.modes = bodies.map((b) => b.statusCheckMode ?? null);");
   const modes = (env) => { const r = tsx(modeCode, { ...egressEnv, ...env }); try { return JSON.parse(r.out.split('\n').pop()).modes; } catch { return r.out || r.err; } };
   check('statusCheckMode is omitted by default', JSON.stringify(modes({})) === '[null,null]', JSON.stringify(modes({})));
@@ -144,7 +170,7 @@ console.log('5. startup');
     console.log(JSON.stringify(p.map((x) => x.fatal)));`;
   const run = (c) => { const r = tsx(code, { CASE: JSON.stringify(c) }); try { return JSON.parse(r.out.split('\n').pop()); } catch { return r.out || r.err; } };
   const now = Math.floor(Date.now() / 1000);
-  check('absent → silent (EUDIPLO issues via the registrar)', JSON.stringify(run({})) === '[]', JSON.stringify(run({})));
+  check('absent → silent (the certificate EUDIPLO holds is used)', JSON.stringify(run({})) === '[]', JSON.stringify(run({})));
   check('garbage → fatal', JSON.stringify(run({ EUDI_REGISTRATION_CERT: 'nope' })) === '[true]', JSON.stringify(run({ EUDI_REGISTRATION_CERT: 'nope' })));
   check('expired → fatal', JSON.stringify(run({ EUDI_REGISTRATION_CERT: jwtFor({ exp: now - 10 }) })) === '[true]', '');
   check('expiring soon → warning', JSON.stringify(run({ EUDI_REGISTRATION_CERT: jwtFor({ exp: now + 86400 * 5 }) })) === '[false]', '');

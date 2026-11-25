@@ -129,7 +129,7 @@ export function collectConfigProblems(ctx: CheckContext = {}): ConfigProblem[] {
     out.push({
       variable: 'EUDIPLO_BASE_URL',
       problem: 'missing — no wallet verification can happen without a verifier. This '
-        + 'application ships NO verifier: you need your own EUDIPLO instance (pin 9.1.0, its '
+        + 'application ships NO verifier: you need your own EUDIPLO instance (pin 10.1.0, its '
         + 'own subdomain with TLS, an access certificate from a registration authority). '
         + 'See the README. To try the software without one, set EUDI_VERIFIER=none '
         + '(anonymous calls only).',
@@ -216,8 +216,8 @@ export function collectConfigProblems(ctx: CheckContext = {}): ConfigProblem[] {
 /**
  * Registration certificate (WRPRC), see ../registration-cert.
  *
- * Absent: fine — EUDIPLO then has the registrar issue one per config (the default route, see
- * eudiplo.registrationCertFor); a missing registrar configuration is reported at runtime.
+ * Absent: fine — the certificate EUDIPLO holds per config is used instead, requested there from
+ * the EUDI Hub (see eudiplo.registrationCertFor); a config without one is reported at runtime.
  * Present but unreadable or expired: fatal — that is a configuration that looks finished and
  * fails every single sign-in. Close to expiry: a warning, early enough to reapply.
  */

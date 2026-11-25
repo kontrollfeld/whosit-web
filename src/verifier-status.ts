@@ -25,9 +25,9 @@
  * HOW. Read-only calls with the instance's own tenant token: `GET /api/version`,
  * `GET /api/key-chain?usageType=access` (the key chain EUDIPLO signs requests with — its
  * certificate's SHA-256 is the `x509_hash` client_id the wallet sees) and
- * `GET /api/verifier/config/:id` for the registration certificate EUDIPLO cached for the
- * instance's widest PID config (`registrationCertCache`, EUDIPLO 9). Read off EUDIPLO 9.1.0,
- * crypto/key/key-chain.controller.ts and verifier/presentations/entities/presentation-config.entity.ts.
+ * `GET /api/verifier/config/:id` for the registration certificate EUDIPLO holds for the
+ * instance's widest PID config (`registration_cert.jwt`, EUDIPLO 10; requested from the EUDI Hub
+ * or handed over by the instance). Read off the OpenAPI of EUDIPLO 10.1.0.
  * Each lookup fails on its own: a tenant without the role for one still gets the others, and the
  * failure is named in `problems`.
  */
@@ -49,7 +49,7 @@ export interface CertificateInfo {
 }
 
 export interface RegistrationInfo {
-  /** `imported`: from EUDI_REGISTRATION_CERT(_FILE) or the registrar via JWT; `registrar`: issued by EUDIPLO's registrar. */
+  /** `imported`: from EUDI_REGISTRATION_CERT(_FILE); `registrar`: held by EUDIPLO for the config (requested from the EUDI Hub). */
   source: 'imported' | 'registrar';
   /** The registered party as the certificate names it. */
   name: string | null;
@@ -207,17 +207,13 @@ export async function collectVerifierStatus(s: StatusSources): Promise<VerifierS
     else {
       try {
         const cfg = await s.get(`/api/verifier/config/${encodeURIComponent(id)}`);
-        const cache = cfg?.registrationCertCache;
-        if (cache?.jwt) {
+        const jwt = cfg?.registration_cert?.jwt;
+        if (jwt) {
           let payload: Record<string, any> = {};
-          try { payload = decodeJwtPayload(String(cache.jwt)); } catch { /* the cache fields below still say something */ }
-          const info = registrationInfo(payload, cache.source === 'imported' ? 'imported' : 'registrar');
-          info.expiresAt = info.expiresAt ?? isoOf(cache.expiresAt);
-          status.registrationCertificate = info;
+          try { payload = decodeJwtPayload(String(jwt)); } catch { /* reported as unknown below */ }
+          status.registrationCertificate = registrationInfo(payload, 'registrar');
         } else {
-          // EUDIPLO 9 fills the cache after the config save, asynchronously — so right after a
-          // startup "none" can simply mean "not yet"; the second round 90 s later settles it.
-          status.problems.push('registration certificate: EUDIPLO holds none for this instance (not issued yet, no registrar configuration, or an EUDIPLO before 9)');
+          status.problems.push(`registration certificate: EUDIPLO holds none for config ${id} — request one from the EUDI Hub in the EUDIPLO UI`);
         }
       } catch (e) { status.problems.push(why('registration certificate', e)); }
     }
@@ -243,7 +239,12 @@ export function statusLogLines(st: VerifierStatus, now = new Date()): string[] {
   const a = left(st.accessCertificate?.notAfter ?? null);
   if (a < 30) lines.push(`⚠️  The access certificate ${a < 0 ? 'EXPIRED' : `expires in ${Math.ceil(a)} day(s)`} (${day(st.accessCertificate!.notAfter)}) — wallets refuse requests signed with an expired one.`);
   const r = left(st.registrationCertificate?.expiresAt ?? null);
-  if (r < 0 && st.registrationCertificate?.source === 'imported') lines.push(`⚠️  The registration certificate EXPIRED on ${day(st.registrationCertificate.expiresAt)} — import a new one from the registrar.`);
+  // Nothing renews a registration certificate since EUDIPLO 10: neither an imported one nor one
+  // requested from the EUDI Hub, whose portal token EUDIPLO uses once and does not keep.
+  if (r < 30) {
+    const how = st.registrationCertificate!.source === 'imported' ? 'import a new one from the registrar' : 'request a new one from the EUDI Hub in the EUDIPLO UI';
+    lines.push(`⚠️  The registration certificate ${r < 0 ? 'EXPIRED' : `expires in ${Math.ceil(r)} day(s)`} (${day(st.registrationCertificate!.expiresAt)}) — ${how}.`);
+  }
   if (st.accessCertificates > 1) lines.push(`ℹ️  The tenant has ${st.accessCertificates} access key chains; EUDIPLO signs with one of them — the report names the first.`);
   for (const p of st.problems) lines.push(`⚠️  Verifier status: ${p}`);
   return lines;

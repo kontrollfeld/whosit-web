@@ -37,7 +37,7 @@ services:
     build:
       context: ./eudiplo
       dockerfile_inline: |
-        FROM ghcr.io/eudiplo/eudiplo:9.1.0
+        FROM ghcr.io/eudiplo/eudiplo:10.1.0
         COPY . /config
     image: whosit-erica/eudiplo
     environment:

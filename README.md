@@ -108,14 +108,23 @@ Roles: the first person in the room is the `caller` (host, WebRTC initiator), th
   (TURN). For guests on corporate networks, also set up TURN over **443** — see "TURN over 443"
   below.
 - **Your own EUDIPLO instance.** This is the biggest hurdle, and it is not a technical one:
-  - EUDIPLO 9.1.0 as a container (`ghcr.io/eudiplo/eudiplo`; the old
+  - EUDIPLO 10.1.0 as a container (`ghcr.io/eudiplo/eudiplo`; the old
     `ghcr.io/openwallet-foundation/…` path gets no releases after 8.x), **pin the version**,
     one major at a time. The admin UI (`ghcr.io/eudiplo/eudiplo-client`) must run the same
     version. Database migrations are not reverted by starting an older image: **back up the
-    data volume before every upgrade**, a rollback is restoring that backup.
-    Upgrading from 8.x: change image name and tag, nothing else in this app. Upgrading from
-    6.x: first to 8.0.2 (7.0–7.2 break `/verifier/offer` after the database migration) and
-    replace `EUDI_TRUST_LIST_URLS` with `EUDI_TRUST_LIST_IDS`.
+    database before every upgrade**, a rollback is restoring that backup. For production,
+    EUDIPLO recommends PostgreSQL over the default SQLite file
+    ([database](https://docs.eudiplo.dev/operate/database)).
+    Upgrading from 9.x: follow EUDIPLO's
+    [upgrade guide](https://docs.eudiplo.dev/upgrade/9.x-to-10.0), then update this app
+    and restart every instance right after the verifier. The app's client keeps its roles
+    (`presentation:request`, `presentation:manage`). EUDIPLO 10 has no sandbox registrar any
+    more, so registration certificates come from the EUDI Hub (see
+    [Registration certificate](#registration-certificate-wrprc)). Trust lists need `contactUri`
+    and `website` per entry. Upgrading from 8.x: first to 9.1.0, changing image name and tag;
+    nothing else in this app. Upgrading from 6.x: first to 8.0.2 (7.0–7.2 break
+    `/verifier/offer` after the database migration) and replace `EUDI_TRUST_LIST_URLS` with
+    `EUDI_TRUST_LIST_IDS`.
   - Its **own subdomain with TLS**: the wallet contacts the verifier directly, so it cannot stay
     on an internal network.
   - An **access certificate from a registration authority**, issued for exactly that hostname
@@ -185,7 +194,7 @@ the mistake only surfaced when a citizen opened their wallet.
 
 > What the application expects from EUDIPLO (the endpoints the mock reproduces):
 > `POST /api/oauth2/token`, `POST /api/client/:tenant/rotate-secret`,
-> `POST /api/verifier/config`, `GET /api/registrar/config` (existence check only),
+> `GET /api/verifier/config/:id` (to keep a stored registration certificate), `POST /api/verifier/config`,
 > `POST /api/verifier/offer` → returns an offer URI; after that
 > **EUDIPLO POSTs the result to the application's webhook URL**
 > (`…/webhook/:sessionId?t=<token>` — the token is verified server-side).
@@ -259,8 +268,12 @@ The failure is hard to read from the outside, which is the reason this section e
   `Configured trust list is stale (NextUpdate in the past: …)`.
 
 Failing closed is the correct behaviour — the alternative would be accepting credentials whose
-issuer you can no longer vouch for. But it means a working instance stops working on a schedule,
-and nothing warns you first.
+issuer you can no longer vouch for. But it means a working instance stops working on a schedule.
+
+**Since EUDIPLO 10.1 the verifier renews its lists itself:** it checks every hour and re-issues a
+list with less than 10 days left, entries unchanged (log: `Renewed trust list <id> …`; read off
+10.1.0, `trust-list-renewal.job`). Keep watching the published `NextUpdate` anyway, because a
+renewal that fails is only in EUDIPLO's log. With EUDIPLO 9, renewal is your job, as follows.
 
 Re-issuing the list resets the clock. **Do not do that by reading the list back and writing it
 straight out again:** the management API returns `entities: []` for externally supplied
@@ -269,7 +282,8 @@ A round-trip therefore publishes an *empty* trust list — which fails exactly l
 except the certificates are gone as well. Rebuild the entries from the published list instead
 (`GET /issuers/<tenant>/trust-list/<id>` returns a signed JWT containing them), and verify
 against that public URL afterwards that the entry count and the new `NextUpdate` are what you
-expect.
+expect. Since EUDIPLO 10, every entry also needs `contactUri` (an e-mail address) and `website`
+(trust list schema v2, ETSI TS 119 602).
 
 The renewal needs a client with the `presentation:manage` or `issuance:manage` role. A root
 client will not do — it only carries `tenants:manage`.
@@ -285,27 +299,31 @@ is refused, and the wallet log says
 `WRPRC policy is configured but verifier_info is missing`. The person in front of the phone sees
 only a generic error.
 
-**Default route: EUDIPLO has the registrar issue it.** The app sends only the purpose
-(`registration_cert: { body: { purpose } }`). EUDIPLO derives the authorized credentials from the
-query, has the registrar issue a certificate for exactly that query, and caches it per verifier
-config until the query changes or the certificate expires. You need:
+**Default route: request it from the EUDI Hub through EUDIPLO.** EUDIPLO 10 keeps the certificate
+in the verifier config (`registration_cert.jwt`). The app registers each config with the purpose
+and, if set, `EUDI_PRIVACY_POLICY_URL`; at startup it registers its widest PID config (every
+attribute its policy allows), and a config without a certificate is named in the log
+(`Verifier config <id> has NO registration certificate`). In the EUDIPLO UI, request the
+certificate for that config from the EUDI Hub with a portal token of your organisation. EUDIPLO
+registers the query at the Hub, stores the issued JWT in the config and puts it into every request.
 
-1. **A registrar configuration on the EUDIPLO tenant**: in the EUDIPLO UI under
-   *Registrar → Registrar Config*, preset **German Sandbox**, plus your registrar login. EUDIPLO
-   validates the login against the registrar before saving. **Without that configuration EUDIPLO
-   quietly omits the certificate** (`isEnabledForTenant` in `oid4vp.service.ts`). The app checks
-   this once after the first verifier config and logs a warning when the configuration is missing.
-2. **A privacy policy URL and a support contact.** The registrar requires both. Enter them as
-   *Registration Certificate Defaults* in the same form, or set `EUDI_PRIVACY_POLICY_URL` /
-   `EUDI_SUPPORT_URI`. If either is missing, EUDIPLO fails the wallet's request with HTTP 400.
+- **Nothing renews it.** EUDIPLO uses the portal token for that one request and does not keep it.
+  The verifier status (below) warns 30 days before the certificate expires; request a new one the
+  same way.
+- **The app keeps it.** A config saved with `registration_cert` but without the JWT loses the
+  certificate (measured on EUDIPLO 10.1.0), so the app reads the config back first and sends a
+  stored certificate along unchanged. If the query has changed and the stored certificate no
+  longer covers it, a PID config is refused with a message naming the config, and a catalog config
+  is saved without one; request a new certificate for the new query.
+- Each config id needs its own request. With many instances or configs, importing one certificate
+  (below) is less work.
 
-**Alternative: import a certificate.** If you already have a JWT from the registrar, set
-`EUDI_REGISTRATION_CERT_FILE` (path) or `EUDI_REGISTRATION_CERT` (the JWT itself). This route
-still needs the registrar configuration from point 1, and the certificate must list **every**
-query exactly. EUDIPLO 9.x compares `{ format, claims, meta }` by the claims' paths, in order;
-8.0.2 also compares `intent_to_retain: false` on mdoc. The app checks the 9.x rule — certificates
-from the German EUDI Hub (eudi-hub.gov.de, web interface only) list paths alone — so use EUDIPLO 9
-with imported certificates. A room may ask for any non-empty subset of the attributes, and each
+**Alternative: import a certificate.** If you already have a JWT from the registrar (in Germany
+the EUDI Hub, eudi-hub.gov.de), set `EUDI_REGISTRATION_CERT_FILE` (path) or
+`EUDI_REGISTRATION_CERT` (the JWT itself). It takes precedence over a certificate EUDIPLO holds,
+and the certificate must list **every** query exactly. EUDIPLO 9 and 10 compare
+`{ format, claims, meta }` by the claims' paths, in order; the Hub's certificates list paths
+alone. A room may ask for any non-empty subset of the attributes, and each
 subset is its own entry: one certificate can hold all of them (one credential entry per subset and
 format in the Hub's credential request). `npm run wrprc:credentials` prints the list to
 apply for (run it on the server, because profiles and policy change it), and
@@ -323,18 +341,17 @@ what a wallet will see, using its own tenant token and read-only calls:
 - the EUDIPLO **version** (`GET /api/version`)
 - the **access certificate**: who it names, until when, and the first 16 hex characters of its
   SHA-256, which is the `x509_hash` client_id (`GET /api/key-chain?usageType=access`)
-- the **registration certificate**: imported or issued by EUDIPLO, the registered party, the
+- the **registration certificate**: imported or held by EUDIPLO, the registered party, the
   intermediary if one is named, the purpose, the expiry and the claims it covers
-  (`registrationCertCache` of the verifier config, EUDIPLO 9)
+  (`registration_cert` of the verifier config, EUDIPLO 10)
 
 It also adds the attributes the instance requests. To have a registration certificate to report
 before the first call, the instance registers its widest PID config (every attribute its policy
-allows) at startup. EUDIPLO 9 issues the certificate after it has answered that save, not before,
-so the first round usually reports none yet. The round at 90 seconds finds it. A config that cannot be registered then shows up in the startup log, not as a
-sign-in failing on someone's phone.
+allows) at startup; the round at 90 seconds reports on it in any case. A config that cannot be
+registered then shows up in the startup log, not as a sign-in failing on someone's phone.
 
-The summary goes to the log (`Verifier status: EUDIPLO 9.1.0 at …`), with warnings when the access
-certificate has less than 30 days left. With `EUDI_VERIFIER_STATUS_FILE` it is also written as one
+The summary goes to the log (`Verifier status: EUDIPLO 10.1.0 at …`), with warnings when the
+access or the registration certificate has less than 30 days left. With `EUDI_VERIFIER_STATUS_FILE` it is also written as one
 line of JSON, for the operator's own tooling; whosit-control's overview reads it. It holds no
 secret and no personal data. It is still not served over HTTP: the tenant and the verifier version
 are between the operator and whoever runs the instance. A lookup the tenant may not make (for
@@ -496,7 +513,7 @@ not. The mock wallet is then reachable at `https://<DOMAIN>/mock` (`SELF_URL` is
 
 The mock above proves the flow, not the cryptography. For that there is a second, heavier test:
 [ERICA](https://gitlab.opencode.de/bmi/eudi-wallet/erica), the BMI's wallet simulator, presents
-real SD-JWT and mdoc PIDs to a real EUDIPLO 9.1, which reports to the app as in production. Only
+real SD-JWT and mdoc PIDs to a real EUDIPLO 10.1, which reports to the app as in production. Only
 Docker is needed:
 
 ```bash
@@ -681,12 +698,12 @@ Full template: [`.env.selfhost.example`](.env.selfhost.example).
 | `EUDIPLO_CLIENT_SECRET` | Tenant client secret — the recommended route |
 | `EUDIPLO_ROOT_ID` / `EUDIPLO_ROOT_SECRET` | Legacy alternative: EUDIPLO root login (rotates the tenant secret) |
 | `VERIFIER_REQUEST_ID` | Fallback verifier ID (normally computed per attribute set) |
-| `EUDI_PRIVACY_POLICY_URL` / `EUDI_SUPPORT_URI` | *(optional)* Privacy policy and support contact for the registration certificate; otherwise the tenant's registrar defaults apply. See [Registration certificate](#registration-certificate-wrprc) |
-| `EUDI_REGISTRATION_CERT_FILE` / `EUDI_REGISTRATION_CERT` | *(optional)* Import a registration certificate (JWT) instead of having EUDIPLO issue one |
+| `EUDI_PRIVACY_POLICY_URL` | *(optional)* Privacy policy sent with each PID config, for requesting the registration certificate from the EUDI Hub. See [Registration certificate](#registration-certificate-wrprc). (`EUDI_SUPPORT_URI` is no longer used: EUDIPLO 10 takes the support contact in the Hub request.) |
+| `EUDI_REGISTRATION_CERT_FILE` / `EUDI_REGISTRATION_CERT` | *(optional)* Import a registration certificate (JWT) instead of requesting one per config through EUDIPLO |
 | `EUDIPLO_ACCESS_KEY_CHAIN_ID` | *(optional)* The EUDIPLO key chain (type `access`) that signs this instance's requests; unset, the tenant's default. With it, or with an imported registration certificate, the instance registers its verifier configs under ids of its own |
 | `EUDI_TRUST_LIST_IDS` | Id(s) of the trust list(s) on your EUDIPLO instance that decide which PID issuers are accepted — the last path segment of `…/issuers/<tenant>/trust-list/<id>` |
 | `EUDI_LOG_TIMEZONE` / `EUDI_LOG_TIMESTAMPS` | *(optional)* Every log line starts with its time and UTC offset, e.g. `2026-11-17 14:38:37+01:00`, in this IANA zone (default `Europe/Berlin`; an unknown zone falls back to UTC with a warning). `EUDI_LOG_TIMESTAMPS=off` drops the stamp when the log collector adds its own |
-| `EUDI_STATUS_CHECK_MODE` | *(optional, EUDIPLO 9.1)* `strict` (default), `best_effort` or `disabled`: what happens when the issuer's status list cannot be fetched. Under `strict`, a status list that returns 404 rejects every PID, reported by EUDIPLO as `trust_list_unavailable`. Sent with every verifier config; relax it only against a sandbox, and a start warns while it is relaxed |
+| `EUDI_STATUS_CHECK_MODE` | *(optional, EUDIPLO 9.1 and later)* `strict` (default), `best_effort` or `disabled`: what happens when the issuer's status list cannot be fetched. Under `strict`, a status list that returns 404 rejects every PID, reported by EUDIPLO as `trust_list_unavailable`. Sent with every verifier config; relax it only against a sandbox, and a start warns while it is relaxed |
 | `ALLOWED_ORIGINS` | *(optional)* permitted WebSocket origins (CSWSH protection); default: same host |
 | `EUDI_MODULES` | Modules to load, comma-separated: directories or installed packages, e.g. `./pro`. See [Modules](#modules). A listed module that does not load, does not fit or conflicts → startup aborts in production, instead of silently running without it |
 | `EUDI_PRO_MODULE` | The earlier single-module variable — still read, as one more entry of `EUDI_MODULES` |
@@ -784,7 +801,7 @@ works with no further effort.
 | No certificate / "acme" error | DNS does not point at the host, or port 443 is closed. Check `dig +short $DOMAIN` and the firewall. |
 | The call only connects on the same Wi-Fi | TURN unreachable or not wired up. Open UDP 3478 + 49160–49200; is `TURN_EXTERNAL_IP` correct? See [TURN](#wiring-up-turn-properly). |
 | Every sign-in fails with a bare HTTP 400 | A trust list configured in EUDIPLO has expired. See [Trust lists expire](#trust-lists-expire-after-30-days). |
-| Wallet refuses with "verifier_info is missing" | No registration certificate reaches the wallet, usually because the EUDIPLO tenant has no registrar configuration. See [Registration certificate](#registration-certificate-wrprc). |
+| Wallet refuses with "verifier_info is missing" | No registration certificate reaches the wallet: none was requested for this verifier config, or it expired. The startup log and the verifier status name the config. See [Registration certificate](#registration-certificate-wrprc). |
 | The mock verifies but the app does not react | `PUBLIC_URL` is wrong → the webhook URL is unreachable. It must be the URL at which the app is reachable *for the mock*. |
 | WebSocket 403 | `ALLOWED_ORIGINS` does not match the domain being used. |
 | Camera/microphone blocked | Only over HTTPS or `localhost` (secure context). |

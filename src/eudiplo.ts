@@ -15,7 +15,7 @@ import type { DcqlQuery } from './credential-profiles';
 import { normalizeClaims, permittedPidClaimPaths } from './credential-profiles';
 import { PolicyViolationError, WRP_PURPOSE_ID, WRP_PURPOSE_TEXT } from './wrp-policy';
 import { createHash } from 'crypto';
-import { registrationCert, uncoveredCredentials } from './registration-cert';
+import { decodeJwtPayload, registrationCert, uncoveredCredentials } from './registration-cert';
 
 /**
  * WRP compliance: every PID presentation request leaves the process through
@@ -300,29 +300,47 @@ function assertPidQueryWithinPolicy(dcql: DcqlQuery): void {
   if (rejected.length) throw new PolicyViolationError([...new Set(rejected)]);
 }
 
-/** What goes into `registration_cert` of a verifier config (EUDIPLO 9.1 schema, unchanged since 8.0.2). */
+/**
+ * What goes into `registration_cert` of a verifier config (EUDIPLO 10 schema). `null` removes
+ * a stored certificate; leaving the field out keeps whatever EUDIPLO holds.
+ */
 type RegistrationCertSpec =
-  | { jwt: string }
-  | { body: { purpose: { lang: string; content: string }[]; privacy_policy?: string; support_uri?: string } };
+  | { jwt: string; purpose?: { lang: string; content: string }[]; privacy_policy?: string }
+  | { purpose: { lang: string; content: string }[]; privacy_policy?: string }
+  | null;
+
+/** The certificate EUDIPLO holds for a config, as `GET /api/verifier/config/:id` returns it. */
+interface StoredRegistrationCert {
+  jwt?: string;
+  purpose?: { lang: string; content: string }[];
+  privacy_policy?: string;
+}
 
 /**
- * The registration certificate spec for config `id`, or undefined.
+ * The registration certificate spec for config `id`, or undefined (field left out).
  *
  * Two routes, see ./registration-cert:
  *
  * 1. IMPORTED — `EUDI_REGISTRATION_CERT(_FILE)` holds a JWT from the registrar. It must cover
  *    the query exactly. For PID a certificate that does not is an error HERE, because EUDIPLO
- *    would accept the config and then answer the wallet with HTTP 400. Catalog queries
- *    (Pro, other credential types) are normally not covered by the PID registration, so they
- *    get the certificate only when it does cover them.
- * 2. ISSUED BY EUDIPLO (default, PID only) — we send only the purpose. EUDIPLO derives the
- *    authorized credentials from this very DCQL query, has the registrar issue the
- *    certificate, and caches it per config until the query or the spec changes. Privacy
- *    policy and support contact come from the tenant's registrar defaults unless set here.
- *    Without a registrar configuration EUDIPLO ignores the spec, so this is never worse than
- *    sending nothing.
+ *    would refuse the config. Catalog queries (Pro, other credential types) are normally not
+ *    covered by the PID registration, so they get the certificate only when it does cover them.
+ * 2. STORED AT EUDIPLO — the operator requests the certificate for this config from the EUDI Hub
+ *    through EUDIPLO (EUDIPLO 10 has no other registrar), and EUDIPLO keeps it in the config's
+ *    `registration_cert`. Measured on 10.1.0 (2026-11-25): a save that carries
+ *    `registration_cert` without the JWT REMOVES it; a save that leaves the field out keeps it
+ *    but skips EUDIPLO's check that it still covers the query. So a stored JWT is sent back as
+ *    it is, after the same coverage check as route 1, and EUDIPLO checks it again. Without one,
+ *    a PID config gets only purpose and privacy policy, which the EUDI Hub request then uses.
+ *
+ * `stored` is what EUDIPLO holds for the config, undefined when it has none.
  */
-function registrationCertFor(id: string, dcql: DcqlQuery, kind: VerifierConfigKind): RegistrationCertSpec | undefined {
+function registrationCertFor(
+  id: string,
+  dcql: DcqlQuery,
+  kind: VerifierConfigKind,
+  stored: StoredRegistrationCert | undefined,
+): RegistrationCertSpec | undefined {
   const cert = registrationCert();
   if (cert) {
     const missing = uncoveredCredentials(dcql, cert.payload);
@@ -334,43 +352,60 @@ function registrationCertFor(id: string, dcql: DcqlQuery, kind: VerifierConfigKi
       'Run `npm run wrprc:credentials` for the entries the registration has to contain.',
     );
   }
+  if (stored?.jwt) {
+    let missing: string[];
+    try { missing = uncoveredCredentials(dcql, decodeJwtPayload(stored.jwt)); } catch { missing = dcql.credentials.map((c) => c.id); }
+    if (!missing.length) {
+      return {
+        jwt: stored.jwt,
+        ...(stored.purpose?.length ? { purpose: stored.purpose } : {}),
+        ...(stored.privacy_policy ? { privacy_policy: stored.privacy_policy } : {}),
+      };
+    }
+    // A catalog query the stored certificate no longer covers: drop it rather than keep a
+    // certificate EUDIPLO would no longer check and the wallet would refuse.
+    if (kind === 'catalog') return null;
+    throw new Error(
+      `The registration certificate EUDIPLO holds for verifier config ${id} does not cover the query: ` +
+      `credential(s) ${missing.join(', ')} are not listed in it with exactly these claims. Request a new ` +
+      'one for this config from the EUDI Hub (EUDIPLO UI, the presentation config\'s registration certificate).',
+    );
+  }
   if (kind !== 'pid') return undefined;
   const privacy = (process.env.EUDI_PRIVACY_POLICY_URL || '').trim();
-  const support = (process.env.EUDI_SUPPORT_URI || '').trim();
   return {
-    body: {
-      purpose: [{ lang: 'de', content: WRP_PURPOSE_TEXT }],
-      ...(privacy ? { privacy_policy: privacy } : {}),
-      ...(support ? { support_uri: support } : {}),
-    },
+    purpose: [{ lang: 'de', content: WRP_PURPOSE_TEXT }],
+    ...(privacy ? { privacy_policy: privacy } : {}),
   };
 }
 
-/**
- * EUDIPLO forwards the certificate only when the tenant has a registrar configuration
- * (8.0.2 and 9.1, oid4vp.service.ts: `isEnabledForTenant`). Without one it drops it silently and
- * every wallet that enforces WRPRC refuses the request. Checked once per process, after
- * the first config that carried a certificate; never throws.
- */
-let registrarChecked = false;
-async function warnIfRegistrarMissing(token: string): Promise<void> {
-  if (registrarChecked) return;
-  registrarChecked = true;
-  try {
-    const res = await fetch(`${BASE}/api/registrar/config`, { headers: { Authorization: `Bearer ${token}` }, signal: verifierTimeout() });
-    const text = res.ok ? await res.text() : '';
-    if (res.status === 404 || (res.ok && (!text || text === 'null'))) {
-      console.error(
-        '[eudiplo] ⚠️ The tenant has NO registrar configuration. EUDIPLO then leaves the registration ' +
-        'certificate out of the request (verifier_info), and wallets that require it refuse every sign-in. ' +
-        'Set one up in the EUDIPLO UI (Registrar → Registrar Config) — see the README, "Registration certificate".',
-      );
-    } else if (!res.ok) {
-      console.warn(`[eudiplo] Could not check the registrar configuration (HTTP ${res.status}) — make sure one exists, see the README.`);
-    }
-  } catch (e: any) {
-    console.warn(`[eudiplo] Could not check the registrar configuration: ${e?.message || e}`);
+/** The `registration_cert` EUDIPLO holds for config `id`; undefined when there is none or the config is new. */
+async function storedRegistrationCert(id: string, token: string): Promise<StoredRegistrationCert | undefined> {
+  const res = await fetch(`${BASE}/api/verifier/config/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: verifierTimeout(),
+  });
+  if (res.status === 404) return undefined;
+  if (!res.ok) {
+    const err: any = new Error(`EUDIPLO GET /api/verifier/config/${id} -> ${res.status}`);
+    err.status = res.status;
+    throw err;
   }
+  const cfg: any = await res.json().catch(() => null);
+  const rc = cfg?.registration_cert;
+  return rc && typeof rc === 'object' ? rc : undefined;
+}
+
+/** PID configs that have no registration certificate at EUDIPLO, each named once per process. */
+const warnedWithoutCertificate = new Set<string>();
+function warnIfWithoutCertificate(id: string, spec: RegistrationCertSpec | undefined): void {
+  if ((spec && 'jwt' in spec) || warnedWithoutCertificate.has(id)) return;
+  warnedWithoutCertificate.add(id);
+  console.error(
+    `[eudiplo] ⚠️ Verifier config ${id} has NO registration certificate. Wallets that require one ` +
+    '(the German wallet does) refuse every sign-in. Request it for this config from the EUDI Hub in ' +
+    'the EUDIPLO UI, or import one with EUDI_REGISTRATION_CERT_FILE — see the README, "Registration certificate".',
+  );
 }
 
 /** Register (idempotently) a verifier config from a ready-made DCQL query. The query is
@@ -384,26 +419,43 @@ export async function ensureVerifierConfig(logicalId: string, dcql: DcqlQuery, k
   if (registeredConfigs.has(id)) return;
   const formats = [...new Set(dcql.credentials.map((c) => c.format))].join('+');
   const purpose = kind === 'pid' ? ` purpose=${WRP_PURPOSE_ID}` : '';
-  const regCert = registrationCertFor(logicalId, dcql, kind);
   const statusMode = statusCheckMode();
-  const body = {
-    id,
-    description: `OpenID4VP verifier (${formats})${purpose}`,
-    lifeTime: 3600,
-    // Unset → field omitted → EUDIPLO's default (`strict`); older EUDIPLO versions never see it.
-    ...(statusMode ? { statusCheckMode: statusMode } : {}),
-    dcql_query: dcql,
-    // EUDIPLO puts it into the request object as `verifier_info` — see ./registration-cert.
-    ...(regCert ? { registration_cert: regCert } : {}),
-    ...(access ? { accessKeyChainId: access } : {}),
-  };
   for (let attempt = 0; attempt < 2; attempt++) {
     const token = await getToken(attempt === 1);
     try {
+      // Read before write: a certificate requested from the EUDI Hub lives only in this config
+      // at EUDIPLO, and the save below must not throw it away (see registrationCertFor).
+      // If that read fails, the field is left out: EUDIPLO keeps what it holds, unchecked, and the
+      // sign-in goes ahead instead of failing on a lookup.
+      let stored: StoredRegistrationCert | undefined;
+      let unread = false;
+      if (!registrationCert()) {
+        try {
+          stored = await storedRegistrationCert(id, token);
+        } catch (e: any) {
+          if (e?.status === 401) throw e;
+          unread = true;
+          console.warn(`[eudiplo] Could not read verifier config ${id} back (${e?.status ? `HTTP ${e.status}` : e?.message || e}) — saved without touching its registration certificate`);
+        }
+      }
+      const regCert = unread ? undefined : registrationCertFor(logicalId, dcql, kind, stored);
+      const body = {
+        id,
+        description: `OpenID4VP verifier (${formats})${purpose}`,
+        lifeTime: 3600,
+        // Unset → field omitted → EUDIPLO's default (`strict`).
+        ...(statusMode ? { statusCheckMode: statusMode } : {}),
+        dcql_query: dcql,
+        // EUDIPLO puts it into the request object as `verifier_info` — see ./registration-cert.
+        ...(regCert !== undefined ? { registration_cert: regCert } : {}),
+        ...(access ? { accessKeyChainId: access } : {}),
+      };
       await postJson('/api/verifier/config', body, token);
       registeredConfigs.add(id);
-      if (kind === 'pid') registeredPidConfigs.push(id);
-      if (regCert) void warnIfRegistrarMissing(token);
+      if (kind === 'pid') {
+        registeredPidConfigs.push(id);
+        if (!unread) warnIfWithoutCertificate(id, regCert);
+      }
       return;
     } catch (e: any) {
       // POST is an upsert since EUDIPLO 7, so 409 no longer means "exists already": it means

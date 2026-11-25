@@ -145,8 +145,10 @@ async function call() {
   const roomId = randomUUID();
   const host = participant(roomId); clients.push(host);
   await host.wait('status');
+  // set-config replaces the offer from the join: present to the new one (see test-call-actions).
+  const joined = await host.wait('auth');
   host.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['given_name', 'family_name'], disclosedAttrs: ['given_name', 'family_name'] });
-  await present(await host.wait('auth'), { given_name: 'Hanna', family_name: 'Host' });
+  await present(await host.wait('auth', (m) => m.uri !== joined.uri), { given_name: 'Hanna', family_name: 'Host' });
   await host.wait('status', (m) => m.self.verified);
   const guest = participant(roomId); clients.push(guest);
   await present(await guest.wait('auth'), { given_name: 'Gustav', family_name: 'Gast' });
