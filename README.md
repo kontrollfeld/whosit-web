@@ -299,37 +299,46 @@ is refused, and the wallet log says
 `WRPRC policy is configured but verifier_info is missing`. The person in front of the phone sees
 only a generic error.
 
-**Default route: request it from the EUDI Hub through EUDIPLO.** EUDIPLO 10 keeps the certificate
-in the verifier config (`registration_cert.jwt`). The app registers each config with the purpose
-and, if set, `EUDI_PRIVACY_POLICY_URL`; at startup it registers its widest PID config (every
-attribute its policy allows), and a config without a certificate is named in the log
-(`Verifier config <id> has NO registration certificate`). In the EUDIPLO UI, request the
-certificate for that config from the EUDI Hub with a portal token of your organisation. EUDIPLO
-registers the query at the Hub, stores the issued JWT in the config and puts it into every request.
+**Recommended: import the certificate.** Have the registrar (in Germany the EUDI Hub,
+eudi-hub.gov.de) issue it for the access certificate this instance signs with, and set
+`EUDI_REGISTRATION_CERT_FILE` (path) or `EUDI_REGISTRATION_CERT` (the JWT itself), together with
+`EUDIPLO_ACCESS_KEY_CHAIN_ID` for that access certificate. It takes precedence over a certificate
+EUDIPLO holds, and it must list **every** query exactly. EUDIPLO 9 and 10 compare
+`{ format, claims, meta }` by the claims' paths, in order; the Hub's certificates list paths
+alone. A room may ask for any non-empty subset of the attributes, and each subset is its own
+entry (one credential entry per subset and format in the Hub's credential request).
+`npm run wrprc:credentials` prints the list to apply for (run it on the server, because profiles
+and policy change it), and `npm run wrprc:credentials -- --check` names what is missing. The app
+refuses an uncovered PID query with a clear message instead of letting EUDIPLO answer the wallet
+with a bare 400. At startup, an unreadable or expired certificate is fatal, and less than 30 days
+left is a warning.
+
+- **One certificate per purpose, not one for everything.** Not every wallet checks all entries:
+  the German iOS wallet (2026-11) checks a request only against the first entry of its credential
+  type. Start each certificate's entries with the full attribute set of its purpose, and give a
+  purpose that asks for other attributes a certificate (and an access key chain) of its own.
+- **A registered party of its own.** Where the relying party must register itself (eIDAS
+  Art. 5b, Implementing Regulation 2025/848, from 2026-12-24), it needs its own access and
+  registration certificate; whoever runs the instance for it is the intermediary.
+
+**Alternative: request it through EUDIPLO.** EUDIPLO 10 can request a certificate for a single
+verifier config from the EUDI Hub (EUDIPLO UI, with a portal token of your organisation) and
+keeps it in the config (`registration_cert.jwt`). The app registers each PID config with the
+purpose and, if set, `EUDI_PRIVACY_POLICY_URL`; at startup it registers its widest PID config, and
+a config without a certificate is named in the log (`Verifier config <id> has NO registration
+certificate`).
 
 - **Nothing renews it.** EUDIPLO uses the portal token for that one request and does not keep it.
-  The verifier status (below) warns 30 days before the certificate expires; request a new one the
-  same way.
+  The verifier status (below) warns 30 days before the certificate expires.
+- **Each config id needs its own request.**
 - **The app keeps it.** A config saved with `registration_cert` but without the JWT loses the
   certificate (measured on EUDIPLO 10.1.0), so the app reads the config back first and sends a
   stored certificate along unchanged. If the query has changed and the stored certificate no
   longer covers it, a PID config is refused with a message naming the config, and a catalog config
-  is saved without one; request a new certificate for the new query.
-- Each config id needs its own request. With many instances or configs, importing one certificate
-  (below) is less work.
-
-**Alternative: import a certificate.** If you already have a JWT from the registrar (in Germany
-the EUDI Hub, eudi-hub.gov.de), set `EUDI_REGISTRATION_CERT_FILE` (path) or
-`EUDI_REGISTRATION_CERT` (the JWT itself). It takes precedence over a certificate EUDIPLO holds,
-and the certificate must list **every** query exactly. EUDIPLO 9 and 10 compare
-`{ format, claims, meta }` by the claims' paths, in order; the Hub's certificates list paths
-alone. A room may ask for any non-empty subset of the attributes, and each
-subset is its own entry: one certificate can hold all of them (one credential entry per subset and
-format in the Hub's credential request). `npm run wrprc:credentials` prints the list to
-apply for (run it on the server, because profiles and policy change it), and
-`npm run wrprc:credentials -- --check` names what is missing. The app refuses an uncovered PID
-query with a clear message instead of letting EUDIPLO answer the wallet with a bare 400. At
-startup, an unreadable or expired certificate is fatal, and less than 30 days left is a warning.
+  is saved without one.
+- Make sure the certificate is bound to the access certificate the requests are signed with.
+  Wallets refuse one that is not ("WRPRC not bound to requester access certificate"), which is
+  what a certificate from EUDIPLO 9's registrar configuration did after a move to the EUDI Hub.
 
 The certificate expires. Put its `exp` in the same calendar as the trust list.
 

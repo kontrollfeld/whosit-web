@@ -403,8 +403,8 @@ function warnIfWithoutCertificate(id: string, spec: RegistrationCertSpec | undef
   warnedWithoutCertificate.add(id);
   console.error(
     `[eudiplo] ⚠️ Verifier config ${id} has NO registration certificate. Wallets that require one ` +
-    '(the German wallet does) refuse every sign-in. Request it for this config from the EUDI Hub in ' +
-    'the EUDIPLO UI, or import one with EUDI_REGISTRATION_CERT_FILE — see the README, "Registration certificate".',
+    '(the German wallet does) refuse every sign-in. Import one with EUDI_REGISTRATION_CERT_FILE, or request ' +
+    'it for this config from the EUDI Hub in the EUDIPLO UI — see the README, "Registration certificate".',
   );
 }
 
