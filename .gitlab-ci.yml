@@ -188,10 +188,10 @@ sbom:
 # ERICA conformance run: the BMI's wallet simulator against a real EUDIPLO and this app. The one
 # test with real cryptography — everything in `test` uses a fake verifier. See test/erica/README.md.
 #
-# Heavy (it builds ERICA from source and starts four containers), so not on every push: nightly on
-# a schedule, automatically on merge requests that touch the verifier path, by hand otherwise.
-# allow_failure for now: ERICA's checks are maintained by hand and can be wrong themselves. Once it
-# has run green for a few weeks, drop allow_failure and it becomes a gate.
+# Heavy (four containers, a few minutes), so not on every push: nightly on a schedule,
+# automatically on merge requests that touch the verifier path, by hand otherwise. On those merge
+# requests it is a gate; nightly and by hand it only reports, since a new ERICA finding there is
+# news, not a broken change.
 #
 # Without bind mounts on purpose: in Docker-in-Docker the daemon cannot see this checkout, so the
 # compose file bakes the EUDIPLO import and the script into images, and the report is copied out.
@@ -211,10 +211,13 @@ erica:
       changes:
         - src/eudiplo.ts
         - src/credential-profiles.ts
+        - src/registration-cert.ts
+        - src/wrp-policy.ts
         - src/channel-binding.ts
         - src/server.ts
         - scripts/test-erica.mjs
         - test/erica/**/*
+      allow_failure: false
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH
       when: manual
   allow_failure: true

@@ -20,14 +20,14 @@ EUDIPLO_LIVE_CLIENT_ID=… EUDIPLO_LIVE_CLIENT_SECRET=… \
 npm run test:erica:live   # optional: EUDIPLO_LIVE_REQUEST_ID=<verifier config id>
 ```
 
-The first run builds ERICA from source (a few minutes). The report is written to `report/junit.xml`,
+The first run pulls the ERICA image (0.1.0, pinned by digest). The report is written to `report/junit.xml`,
 and ERICA's full sessions to `report/sessions.json`.
 
 ## What runs
 
 | Service | What it is |
 |---|---|
-| `erica` | ERICA, built from the commit pinned in `docker-compose.yml` (there are no tags or images) |
+| `erica` | ERICA 0.1.0, the released image, pinned by digest in `docker-compose.yml` |
 | `eudiplo` | EUDIPLO 10.1.0, the same version as production, set up by config import from `eudiplo/` |
 | `app` | this app with `pid_mdoc,pid_sdjwt`; the wallet picks the format |
 | `app-bound` | this app with `pid_sdjwt` and `EUDI_CHANNEL_BINDING=on` |
@@ -50,17 +50,27 @@ presentation is good, is the name right, does nothing unrequested reach the othe
   there, and EUDIPLO 9.1 answers unknown keys with HTTP 400. So no ERICA response would ever arrive.
   ERICA's error modes all live inside the `vp_token`, so nothing is lost.
 
-## Known gaps of ERICA (commit `a34ffd1`)
+## Known gaps of ERICA 0.1.0
 
-These are reported as skipped, not failed:
-
-- `INVALID_SIGNATURE` crashes inside ERICA ("Invalid JWK EC key") and produces no credential.
-- `EXPIRED` is ignored for mdoc: the document is valid for another year. The scenario checks this
-  and switches itself on once ERICA delivers an expired mdoc.
-- ERICA ignores `transaction_data`. The binding scenario therefore asserts that such a wallet is
-  **refused**, which is what a dropped binding must lead to.
-- `MODIFIED_CLAIMS`, `FORMAT_MISMATCH`, `MALFORMED_SD_JWT`, `WRONG_ISSUER` and
-  `WRONG_CREDENTIAL_TYPE` are announced but not implemented.
+- **No format preference.** ERICA presents the first credential of the DCQL query; the
+  `preferredFormat` the script used to send is gone. The script narrows the query to the scenario's
+  format before handing it over, and stops the scenario if ERICA answers in another one. Without
+  that, every SD-JWT error mode ran as a valid mdoc and "passed" (found when moving to 0.1.0).
+- **No `transaction_data`.** ERICA refuses a request that carries it. The binding scenario removes
+  it before handing the request over, so ERICA answers like a wallet that drops the binding, and
+  asserts that such a wallet is **refused**.
+- **The mdoc age claim in the EU namespace.** ERICA names every PID mdoc element under
+  `eu.europa.ec.eudi.pid.1`, `age_over_NN` included, and rejects paths in another namespace. The
+  German PID rulebook 1.0.1 puts `age_over_NN` in `eu.europa.ec.eudi.pid.de.1`. The stack therefore
+  sets `PID_MDOC_AGE_NAMESPACE` to the doctype, and the mdoc age path a German wallet is asked
+  for is not exercised here. Only a test with a real wallet covers it.
+- `MODIFIED_CLAIMS` changes a value before signing, so the result is a validly signed PID, not a
+  tampered one. Not a scenario.
+- `WRONG_ISSUER` sets `iss` to a foreign DID but signs with the trusted signer key. EUDIPLO trusts
+  the signer certificate from the trust list, not the `iss` string, and accepts. Recorded, not
+  enforced.
+- `MALFORMED_SD_JWT` and `FORMAT_MISMATCH` are listed but not implemented in the generator (they
+  produce the normal PID). Not scenarios.
 
 - `profile.verifier_info.presence` fails on every request: the PID profile reads
   `request.verifierInfo` after ERICA itself renamed it to `verifier_info`. Skipped; live mode
@@ -72,7 +82,7 @@ and the app has no say in that.
 
 Local-only findings are skipped too: `response_uri` over plain HTTP, and the self-signed access
 certificate that no registrar has signed. In live mode they count. Locally ERICA never gets as
-far as its PID profile checks (55 in live mode, 29 locally): a local-only error ends the
+far as its PID profile checks (55 in live mode, 31 locally with 0.1.0): a local-only error ends the
 validation first.
 
 ## Findings so far
@@ -89,6 +99,9 @@ validation first.
   trust list file needs schema v2, with `contactUri` and `website` on each entry; without them the
   whole tenant import fails (`TRUST_LIST_CONTACT_URI_MISSING`). Client and key chain files in
   schema v1 are still accepted.
+- ERICA 0.1.0 (2026-12-04): every hard check passes. `INVALID_SIGNATURE` (which crashed inside
+  ERICA before) and `mdoc · EXPIRED` (which ERICA ignored before) now run and are refused, and
+  `WRONG_CREDENTIAL_TYPE` is new.
 - A join and a `set-config` right after it ask for two offers at once. Since offers that are
   replaced get deleted at the verifier, the one the client saw first could be gone by the time a
   wallet answered; before that, the older offer could win. Only the latest offer asked for is kept
@@ -96,8 +109,8 @@ validation first.
 
 ## Bumping ERICA
 
-1. Change the commit in `docker-compose.yml` (`context: …erica.git#<sha>`) and the image tag next
-   to it. CI reads the commit from that line.
+1. Change the image tag and its digest in `docker-compose.yml`
+   (`docker manifest inspect -v registry.opencode.de/bmi/eudi-wallet/erica:<version>`).
 2. If the signer certificates changed (`src/security/issuer/*-signer-certificate.pem` in ERICA),
    update `eudiplo/whosit/trust-lists/erica.json`.
 3. Run `npm run test:erica`. Recheck each item under "Known gaps" above; an item that ERICA has

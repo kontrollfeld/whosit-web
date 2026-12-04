@@ -18,14 +18,17 @@ x-app-env: &app-env
   EUDI_STATUS_CHECK_MODE: best_effort
   # ERICA issues the ARF PID: age_over_18 in the doctype's namespace, not the German one.
   PID_MDOC_AGE_NAMESPACE: eu.europa.ec.eudi.pid.1
+  # Every room comes from the one runner address, and repeated local runs share the container:
+  # the brakes against bulk use would cut the later scenarios off.
+  EUDI_WS_PER_IP: "0"
+  EUDI_NEW_ROOMS_PER_IP: "0"
   TURN_PUBLIC_FALLBACK: "off"
 
 services:
   erica:
-    build:
-      # Pinned commit: ERICA has no tags or images. Bump it here; CI reads it from this line.
-      context: https://gitlab.opencode.de/bmi/eudi-wallet/erica.git#a34ffd1eb8bdc53bc238ac8288b3001eabfca24c
-    image: ${ERICA_IMAGE:-whosit-erica/erica:a34ffd1}
+    # Released image, pinned by digest: ERICA 0.1.0 (2026-12-02). Bump the tag and the digest
+    # together, then run `npm run test:erica` before merging.
+    image: registry.opencode.de/bmi/eudi-wallet/erica:0.1.0@sha256:0944e3e94069b2d582e7075239e9bd244145f50f4fac1cc1d934b8a26e317259
     environment:
       LOG_LEVEL: warn
     healthcheck:

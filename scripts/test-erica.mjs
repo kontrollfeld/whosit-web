@@ -159,6 +159,21 @@ function encryptResponse(request, payload) {
   return [header, '', iv.toString('base64url'), ct.toString('base64url'), cipher.getAuthTag().toString('base64url')].join('.');
 }
 
+/**
+ * The request as ERICA should see it: only the DCQL credential in `format`, no credential_sets.
+ * ERICA 0.1.0 presents the first credential of a query and takes no format preference, so a
+ * scenario about SD-JWT has to offer SD-JWT alone. The response to EUDIPLO stays valid: it answers
+ * one of the options the original query listed.
+ */
+function narrowTo(request, format) {
+  const copy = structuredClone(request);
+  const dcql = copy.dcql_query || {};
+  const credentials = (dcql.credentials || []).filter((c) => c.format === format);
+  if (credentials.length !== 1) throw new Error(`the request offers ${credentials.length} credential(s) in ${format}`);
+  copy.dcql_query = { credentials };
+  return { request: copy, credentialId: credentials[0].id };
+}
+
 /** Fetch the request object behind an offer URI, as a wallet would. */
 async function fetchRequest(offerUri) {
   const q = new URL(offerUri.replace(/^[a-z0-9+.-]+:\/\//i, 'https://wallet.invalid/')).searchParams;
@@ -175,19 +190,30 @@ async function fetchRequest(offerUri) {
  * Present to an offer: ERICA validates the request and builds the credential, we deliver it.
  * Returns ERICA's request checks and EUDIPLO's answer to the response POST.
  */
-async function present(offerUri, { mode = 'VALID', template = 'normal', format = 'dc+sd-jwt' } = {}) {
+async function present(offerUri, { mode = 'VALID', template = 'normal', format = 'dc+sd-jwt', dropTransactionData = false } = {}) {
   const { clientId, jwt, payload } = await fetchRequest(offerUri);
   const byValue = `openid4vp://?client_id=${encodeURIComponent(clientId)}&request=${jwt}`;
   const parsed = (await postJson(`${ERICA}/api/parse-url`, { url: byValue })).data;
   if (!parsed?.request) throw new Error(`ERICA could not parse the request: ${JSON.stringify(parsed?.errors ?? parsed).slice(0, 300)}`);
+  const { request, credentialId } = narrowTo(parsed.request, format);
+  // A wallet that drops the channel binding: ERICA 0.1.0 refuses transaction_data outright, so
+  // the script removes it and ERICA answers as such a wallet would, without the hashes.
+  if (dropTransactionData) delete request.transaction_data;
   const debug = await postJson(`${ERICA}/api/debug`, {
-    request: parsed.request, simulationMode: mode, pidTemplate: template, preferredFormat: format, postResponseToUri: false,
+    request, simulationMode: mode, pidTemplate: template, postResponseToUri: false,
   });
   const session = debug.data;
   sessions.push({ suite, mode, template, format, session });
   const vpToken = session?.simulatedResponse?.vp_token;
   const decoded = session?.simulatedResponse?.decodedVPTokens || [];
   if (!vpToken) return { checks: requestChecks(parsed, session), decoded, status: 0, body: '' };
+  // The answer must be in the format the scenario is about. ERICA 0.1.0 answered every scenario
+  // in mdoc while the script still asked for SD-JWT by a parameter it no longer reads, and the
+  // SD-JWT error modes then "passed" on a valid mdoc.
+  const answered = Object.keys(vpToken);
+  if (answered.length !== 1 || answered[0] !== credentialId) {
+    throw new Error(`ERICA answered with [${answered.join(', ')}], not with ${credentialId} (${format})`);
+  }
   const response = encryptResponse(payload, { vp_token: vpToken, state: payload.state });
   const r = await fetch(payload.response_uri, {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ response }),
@@ -311,8 +337,12 @@ const fingerprint = () => `sha-256 ${[...randomBytes(32)].map((b) => b.toString(
 
 const SCENARIOS = [
   { title: 'SD-JWT · valid PID', mode: 'VALID', expect: 'verified', name: 'Erika Mustermann', reportRequest: true },
-  ...['EXPIRED', 'NOT_YET_VALID', 'INVALID_SIGNATURE', 'MISSING_SIGNATURE', 'WRONG_NONCE', 'WRONG_AUDIENCE', 'MISSING_HOLDER_BINDING', 'MISSING_CLAIMS']
+  ...['EXPIRED', 'NOT_YET_VALID', 'INVALID_SIGNATURE', 'MISSING_SIGNATURE', 'WRONG_NONCE', 'WRONG_AUDIENCE', 'MISSING_HOLDER_BINDING', 'MISSING_CLAIMS',
+    'WRONG_CREDENTIAL_TYPE']
     .map((mode) => ({ title: `SD-JWT · ${mode}`, mode, expect: 'rejected' })),
+  // ERICA sets iss to a foreign DID but signs with the trusted signer key. EUDIPLO trusts the
+  // signer certificate from the trust list, not the iss string, and accepts. Recorded, not enforced.
+  { title: 'SD-JWT · WRONG_ISSUER', mode: 'WRONG_ISSUER', expect: 'any' },
   { title: 'SD-JWT · OVER_DISCLOSURE', mode: 'OVER_DISCLOSURE', expect: 'any', noLeak: true },
   { title: 'SD-JWT · special characters', mode: 'VALID', template: 'special-characters', expect: 'verified', name: 'Müñez Bjørgßöñ' },
   { title: 'SD-JWT · double name', mode: 'VALID', template: 'name-duplication', expect: 'verified', name: 'Erika Maria Meier-Lüdenscheidt' },
@@ -322,7 +352,7 @@ const SCENARIOS = [
   { title: 'mdoc · valid PID', mode: 'VALID', format: 'mso_mdoc', expect: 'verified', name: 'Erika Mustermann', hard: false },
   {
     title: 'mdoc · EXPIRED', mode: 'EXPIRED', format: 'mso_mdoc', expect: 'rejected', hard: false,
-    // ERICA a34ffd1 ignores EXPIRED for mdoc and issues a valid one; the test would prove nothing.
+    // ERICA before 0.1.0 ignored EXPIRED for mdoc and issued a valid one; the test would prove nothing.
     precondition: (r) => r.decoded.some((d) => Date.parse(d.metadata?.validUntil) > Date.now())
       && 'ERICA issued an mdoc that is still valid (EXPIRED not implemented for mdoc)',
   },
@@ -331,11 +361,12 @@ const SCENARIOS = [
 async function runLocal() {
   for (const s of SCENARIOS) await scenario(s);
   if (APP_BOUND) {
-    // ERICA ignores transaction_data, i.e. it behaves like a wallet that drops the binding.
-    // That must not get through: the KB-JWT has no transaction_data_hashes, EUDIPLO must refuse.
+    // A wallet that drops the binding must not get through: the KB-JWT carries no
+    // transaction_data_hashes, so EUDIPLO must refuse. ERICA 0.1.0 refuses transaction_data
+    // itself (it supports none); the script removes it so that ERICA plays that wallet.
     await scenario({
       title: 'SD-JWT · channel binding dropped by the wallet', app: APP_BOUND, mode: 'VALID', expect: 'rejected',
-      dtlsFingerprint: fingerprint(), reportRequest: true,
+      dtlsFingerprint: fingerprint(), reportRequest: true, dropTransactionData: true,
     });
   }
 }
