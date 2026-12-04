@@ -373,7 +373,14 @@ function attrResult(key, claims) {
   switch (key) {
     case 'family_name': return claims.family_name != null ? { label: 'Nachname', value: titleCase(claims.family_name) } : null;
     case 'given_name': return claims.given_name != null ? { label: 'Vorname', value: titleCase(claims.given_name) } : null;
-    case 'age_over_18': return claims.age_over_18 != null ? { label: 'Über 18 Jahre', badge: (claims.age_over_18 === true || claims.age_over_18 === 'true') ? 'Ja' : 'Nein' } : null;
+    // Only `true` is a statement. The age groups are computed when the PID is issued and only ever
+    // confirm a minimum age, so `false` does not mean "under 18" (German PID rulebook): it reads
+    // "nicht nachgewiesen", without the tick, never "Nein".
+    case 'age_over_18': {
+      if (claims.age_over_18 == null) return null;
+      if (claims.age_over_18 === true || claims.age_over_18 === 'true') return { label: 'Über 18 Jahre', badge: 'Ja' };
+      return { label: 'Über 18 Jahre', value: t('nicht nachgewiesen'), muted: true, title: t('Die Wallet bestätigt das nicht. Das heißt nicht, dass die Person jünger ist.') };
+    }
     case 'birth_date': return claims.birth_date != null ? { label: 'Geburtsdatum', value: formatBirthDate(claims.birth_date) } : null;
     case 'nationality': return claims.nationality != null ? { label: 'Staatsangehörigkeit', value: [].concat(claims.nationality).join(', ') } : null;
     case 'address': { const a = formatAddress(claims.address); return a ? { label: 'Anschrift', value: a } : null; }
@@ -411,7 +418,11 @@ function renderResultInto(container, claims, attrs, emptyMsg) {
     const txt = document.createElement('span'); txt.textContent = t(r.label); lab.appendChild(txt);
     row.appendChild(lab);
     if (r.badge) { const b = document.createElement('span'); b.className = 'r-badge'; b.textContent = '✓ ' + t(r.badge); row.appendChild(b); }
-    else { const val = document.createElement('span'); val.className = 'r-value'; val.textContent = r.value; row.appendChild(val); }
+    else {
+      const val = document.createElement('span'); val.className = 'r-value' + (r.muted ? ' muted' : ''); val.textContent = r.value;
+      if (r.title) val.title = r.title;
+      row.appendChild(val);
+    }
     container.appendChild(row);
   }
   if (!any) { const e = document.createElement('div'); e.className = 'result-empty'; e.textContent = t(emptyMsg); container.appendChild(e); }
