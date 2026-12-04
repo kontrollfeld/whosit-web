@@ -16,6 +16,8 @@ x-app-env: &app-env
   EUDI_TRUST_LIST_IDS: erica-test-pid
   # ERICA's PIDs carry no status list; strict would reject every one of them.
   EUDI_STATUS_CHECK_MODE: best_effort
+  # ERICA issues the ARF PID: age_over_18 in the doctype's namespace, not the German one.
+  PID_MDOC_AGE_NAMESPACE: eu.europa.ec.eudi.pid.1
   TURN_PUBLIC_FALLBACK: "off"
 
 services:

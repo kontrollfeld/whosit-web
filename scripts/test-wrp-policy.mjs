@@ -199,5 +199,33 @@ console.log('\nThe wallet is asked for nationality under its name in each format
   check('mdoc: [doctype, "nationality"] · SD-JWT: ["nationalities"]', q.includes('["eu.europa.ec.eudi.pid.1","nationality"]') && q.includes('["nationalities"]'), q.slice(0, 400));
 }
 
+console.log('\nThe mdoc age claim is asked for in the namespace that carries it');
+{
+  const ask = (env) => {
+    const r = spawnSync('npx', ['tsx', '-e', `
+      import { buildDcql, selectedProfiles, permittedPidClaimPaths } from './src/credential-profiles';
+      console.log(JSON.stringify({ q: buildDcql(selectedProfiles(), ['given_name', 'age_over_18']), p: [...permittedPidClaimPaths()] }));
+    `], { env: { ...process.env, EUDI_CREDENTIAL_PROFILES: 'pid_mdoc,pid_sdjwt', ...env }, encoding: 'utf8' });
+    try { return JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { return { _err: r.stderr }; }
+  };
+  const mdocPaths = (o) => JSON.stringify(o.q?.credentials?.find((c) => c.format === 'mso_mdoc')?.claims?.map((c) => c.path));
+  const de = ask({});
+  check('default: age_over_18 under eu.europa.ec.eudi.pid.de.1, given_name under the doctype',
+    mdocPaths(de) === JSON.stringify([['eu.europa.ec.eudi.pid.1', 'given_name'], ['eu.europa.ec.eudi.pid.de.1', 'age_over_18']]),
+    mdocPaths(de) ?? de._err);
+  check('the egress allow-list follows the same path, and not the old one',
+    de.p?.includes('["eu.europa.ec.eudi.pid.de.1","age_over_18"]') && !de.p?.includes('["eu.europa.ec.eudi.pid.1","age_over_18"]'),
+    JSON.stringify(de.p));
+  check('SD-JWT is unchanged: ["age_equal_or_over","18"]',
+    JSON.stringify(de.q?.credentials?.find((c) => c.format === 'dc+sd-jwt')?.claims?.map((c) => c.path)) === JSON.stringify([['given_name'], ['age_equal_or_over', '18']]),
+    JSON.stringify(de.q));
+  const arf = ask({ PID_MDOC_AGE_NAMESPACE: 'eu.europa.ec.eudi.pid.1' });
+  check('PID_MDOC_AGE_NAMESPACE set to the doctype: the ARF path',
+    mdocPaths(arf) === JSON.stringify([['eu.europa.ec.eudi.pid.1', 'given_name'], ['eu.europa.ec.eudi.pid.1', 'age_over_18']]),
+    mdocPaths(arf) ?? arf._err);
+  const bad = ask({ PID_MDOC_AGE_NAMESPACE: 'eu europa' });
+  check('a malformed namespace stops the process', !bad.q && /PID_MDOC_AGE_NAMESPACE/.test(bad._err || ''), JSON.stringify(bad).slice(0, 300));
+}
+
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

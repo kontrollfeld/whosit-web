@@ -133,6 +133,17 @@ const PRO = effectiveEdition() === 'pro';
 const CONFIGURED = (process.env.EUDI_CREDENTIAL_PROFILES || 'pid_mdoc')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const PID_DOCTYPE = process.env.PID_MDOC_DOCTYPE || 'eu.europa.ec.eudi.pid.1';
+/**
+ * The mdoc namespace of the age claims (`age_over_NN`). Not the doctype's: the German PID
+ * (rulebook 1.0.1) carries them in its national namespace, next to `birth_name` and
+ * `academic_title`, and only the EU attributes in `eu.europa.ec.eudi.pid.1`. A query for
+ * `[eu.europa.ec.eudi.pid.1, age_over_18]` asks a German wallet for a claim it does not hold.
+ * Set this to the doctype for a PID that follows the ARF rulebook alone.
+ */
+const PID_MDOC_AGE_NAMESPACE = process.env.PID_MDOC_AGE_NAMESPACE || 'eu.europa.ec.eudi.pid.de.1';
+for (const [name, value] of [['PID_MDOC_DOCTYPE', PID_DOCTYPE], ['PID_MDOC_AGE_NAMESPACE', PID_MDOC_AGE_NAMESPACE]]) {
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw new Error(`${name}: not a namespace (${JSON.stringify(value)})`);
+}
 // In the German sandbox the SD-JWT PID is issued with vct `urn:eudi:pid:de:1` by
 // preprod.pid-provider.bundesdruckerei.de.
 const PID_VCT = process.env.PID_SDJWT_VCT || 'urn:eudi:pid:de:1';
@@ -184,6 +195,13 @@ const MDOC_KEYS: Record<SemanticAttr, string[]> = {
   address: ['resident_street', 'resident_postal_code', 'resident_city', 'resident_country'],
   // ISO 3166-1 alpha-2 codes; the PID rulebook allows more than one.
   nationality: ['nationality'],
+};
+
+// The mdoc namespace per attribute where it is not the doctype's (see PID_MDOC_AGE_NAMESPACE).
+// The response side needs no counterpart: EUDIPLO merges the claims of all namespaces into one
+// object, so `age_over_18` arrives flat whichever namespace carried it.
+const MDOC_NAMESPACE: Partial<Record<SemanticAttr, string>> = {
+  age_over_18: PID_MDOC_AGE_NAMESPACE,
 };
 
 // Semantic attribute → SD-JWT-VC PID claim path(s) (best-effort; see file header note).
@@ -259,8 +277,9 @@ const pidMdoc: CredentialProfile = {
   format: 'mso_mdoc',
   credentialType: PID_DOCTYPE,
   edition: 'community',
-  // mdoc paths are [namespace/doctype, claimKey] — matches the live verifier config.
-  claimPaths: (attr) => (MDOC_KEYS[attr] ?? []).map((k) => [PID_DOCTYPE, k]),
+  // mdoc paths are [namespace, claimKey]; the namespace is the doctype's unless MDOC_NAMESPACE
+  // names another one.
+  claimPaths: (attr) => (MDOC_KEYS[attr] ?? []).map((k) => [MDOC_NAMESPACE[attr] ?? PID_DOCTYPE, k]),
   // A derived attribute (pseudonym_id → no claim keys) is NOT supported by any wallet
   // profile, so it never enters a DCQL query.
   supports: (attr) => (MDOC_KEYS[attr] ?? []).length > 0,
