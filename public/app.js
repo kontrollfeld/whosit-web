@@ -2901,6 +2901,39 @@ function enforceLocalMuteState() {
   }
 }
 
+// A tile takes the shape of the picture it shows. With a tile of another shape the picture is
+// cropped (object-fit: cover), and each side crops it differently: your own small picture showed
+// your whole head while the other side saw it cut off at the forehead. So the shape is read from
+// the decoded video, again on every change (a phone turned, a camera switched), and handed to the
+// CSS as `<prefix>-ar` (for aspect-ratio) and `<prefix>-ar-n` (the same as a number, for widths).
+function fitTileToVideo(video, target, prefix) {
+  const set = () => {
+    const w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) {
+      target.style.removeProperty(`${prefix}-ar`);
+      target.style.removeProperty(`${prefix}-ar-n`);
+    } else {
+      target.style.setProperty(`${prefix}-ar`, `${w} / ${h}`);
+      target.style.setProperty(`${prefix}-ar-n`, String(Math.round((w / h) * 1000) / 1000));
+    }
+    syncDuoShape();
+  };
+  video.addEventListener('loadedmetadata', set);
+  video.addEventListener('resize', set);
+  set();
+}
+// One-to-one (.duo): the stage is as wide as the other person's picture, so your own small
+// picture sits in ITS corner, not somewhere beside it. Their shape is copied to the container.
+function syncDuoShape() {
+  const other = videosEl.classList.contains('duo') && videosEl.querySelector('.tile:not([data-peer="self"])');
+  for (const k of ['ar', 'ar-n']) {
+    const v = other ? other.style.getPropertyValue(`--video-${k}`) : '';
+    if (v) videosEl.style.setProperty(`--peer-${k}`, v); else videosEl.style.removeProperty(`--peer-${k}`);
+  }
+}
+// Your own picture: on the container, so the other tile can keep its controls clear of it.
+fitTileToVideo(localVideo, videosEl, '--self');
+
 // Show a peer's remote stream in its own video tile (created on first track).
 function attachRemote(peerId, stream) {
   const p = peers.get(peerId);
@@ -2920,6 +2953,7 @@ function attachRemote(peerId, stream) {
     const video = document.createElement('video'); video.autoplay = true; video.playsInline = true; applySink(video);
     const nameEl = document.createElement('div'); nameEl.className = peerPresented(peerId) ? 'name verified' : 'name'; nameEl.textContent = p.name ? titleCase(p.name) : (p.role ? roleLabelFor(p.role) : t('Gegenüber'));
     tile.append(video, nameEl); videosEl.appendChild(tile);
+    fitTileToVideo(video, tile, '--video');
     p.tile = tile; p.video = video;
     syncBanderoleTriggers();
     applyStage(); // pick up cursor/title + any pending screen-share auto-stage for this peer
@@ -3110,6 +3144,7 @@ function applyStage() {
   // One-to-one: the other person large, your own picture small in the corner — as in every phone
   // call app. Side by side (or, on a phone, your own picture on top) gave yourself the most room.
   videosEl.classList.toggle('duo', !videosEl.classList.contains('stage-mode') && videosEl.querySelectorAll('.tile').length === 2);
+  syncDuoShape();
   for (const tile of videosEl.querySelectorAll('.tile')) {
     const key = tile.dataset.peer;
     if (on) {

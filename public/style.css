@@ -759,6 +759,8 @@ button.danger:focus-visible { box-shadow: 0 0 0 3px var(--danger-soft), 0 0 0 1p
 .videos.stage-mode { display: flex; flex-wrap: wrap; align-items: flex-start; }
 .videos.stage-mode .tile { flex: 0 0 128px; aspect-ratio: 16 / 10; order: 2; }
 .videos.stage-mode .tile.on-stage { flex: 1 1 100%; aspect-ratio: 16 / 9; order: 1; }
+/* A person on the stage is shown whole, like a screen: the stage has a fixed shape, a camera not. */
+.videos.stage-mode .tile.on-stage video { object-fit: contain; }
 /* Shared screens: letterbox (contain) so nothing is cropped — camera stays cover. */
 .tile.is-screen video { object-fit: contain; }
 /* Mirror only the OWN camera image — that is how people know themselves from a mirror,
@@ -771,11 +773,26 @@ button.danger:focus-visible { box-shadow: 0 0 0 3px var(--danger-soft), 0 0 0 1p
 body.bg-unmirror .tile[data-peer="self"] video, body.bg-unmirror #mc-video { transform: none; }
 /* One-to-one (.duo, set in applyStage): the other person fills the stage, your own picture
    floats small in the top corner. A shared screen still gets the full stage via stage-mode. */
-.videos.duo { display: block; position: relative; }
-.videos.duo .tile:not([data-peer="self"]) { aspect-ratio: 16 / 10; max-height: 74vh; width: 100%; }
+/* Both tiles take the shape of their camera picture (fitTileToVideo, syncDuoShape: --peer-ar and
+   --self-ar on the container), and both show it whole (contain): what you see of yourself is the
+   whole frame the other side gets. Before, your picture was a 3:4 cut and theirs a 16:10 cut of
+   the same frame, and a head whole in one was cut off in the other. The fixed shapes stay as the
+   fallback until the first frame. The stage is as wide as the column allows and as high as the
+   screen allows — for a tall picture the width follows from the height, and the stage narrows
+   with it so your own picture stays in its corner. */
+.videos.duo {
+  display: block; position: relative;
+  --duo-max-h: 74vh;
+  /* Your own picture: about a third of the stage's width, at most 200px high, and never more than
+     about 40% of the stage's height (a tall own picture over a wide stage on a phone). */
+  --self-w: clamp(64px, min(30%, calc(200px * var(--self-ar-n, 0.75)), calc(42% * var(--self-ar-n, 0.75) / var(--peer-ar-n, 1.6))), 220px);
+  width: min(100%, calc(var(--duo-max-h) * var(--peer-ar-n, 1.6))); margin-inline: auto;
+}
+.videos.duo .tile:not([data-peer="self"]) { aspect-ratio: var(--peer-ar, 16 / 10); width: 100%; }
+.videos.duo .tile video { object-fit: contain; }
 .videos.duo .tile[data-peer="self"] {
   position: absolute; top: 10px; right: 10px; z-index: 4;
-  width: clamp(96px, 24%, 220px); aspect-ratio: 3 / 4;
+  width: var(--self-w); aspect-ratio: var(--self-ar, 3 / 4);
   border: 2px solid rgba(255, 255, 255, 0.7); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 /* No name on your own small picture: cut down to "Erika Musterm…" it said nothing you need. */
@@ -784,10 +801,12 @@ body.bg-unmirror .tile[data-peer="self"] video, body.bg-unmirror #mc-video { tra
 .videos.duo .tile[data-peer="self"] .tile-badges { transform: scale(0.8); transform-origin: top left; }
 /* The other tile's top-right corner now belongs to your own picture: its fullscreen button moves
    left of it, the credential badge (Pro) down above the name. */
-.videos.duo .tile:not([data-peer="self"]) .tile-fs { right: calc(clamp(96px, 24%, 220px) + 20px); }
+.videos.duo .tile:not([data-peer="self"]) .tile-fs { right: calc(var(--self-w) + 20px); }
 .videos.duo .tile:not([data-peer="self"]) .cred-badge { top: auto; bottom: 46px; }
 @media (max-width: 560px) {
-  .videos.duo .tile:not([data-peer="self"]) { aspect-ratio: 3 / 4; max-height: 70vh; }
+  .videos.duo { --duo-max-h: 70vh; }
+  .videos.duo { width: min(100%, calc(var(--duo-max-h) * var(--peer-ar-n, 0.75))); }
+  .videos.duo .tile:not([data-peer="self"]) { aspect-ratio: var(--peer-ar, 3 / 4); }
 }
 .tile[data-peer="self"].is-screen video { transform: none; }
 /* Fluid stage: during a video call the section breaks out of the narrow reading column
