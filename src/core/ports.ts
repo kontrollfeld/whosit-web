@@ -292,6 +292,49 @@ export interface StaffPort {
 }
 
 /**
+ * Scheduled calls (`planned-invites`, ../invite-token) for a module — the same two links "Termin
+ * planen" makes: one for the host, one for the guest, for one fresh room, valid from shortly
+ * before the start until a while after the end. Window, duration and the WRP check on the
+ * attributes are the core's (the same rules as POST /invite); the module decides only WHO may ask
+ * for an appointment (e.g. a calendar holding a key it issued) — it never sees the instance's
+ * invite secret.
+ */
+export interface InvitePort {
+  /** Whether this instance can issue scheduled calls at all (no invite secret: no). */
+  available(): boolean;
+  /** Mint the pair. Throws an `InviteRefused` (as an Error with `code`) when the core says no. */
+  issue(req: InviteRequest): InviteIssued;
+}
+export interface InviteRequest {
+  /** ISO-8601. */
+  start: string;
+  end: string;
+  mode?: Mode;
+  /** What the guest presents; what the host discloses. Semantic attribute keys, checked against
+   *  the instance's WRP policy. Absent: the instance's default. */
+  requestedAttrs?: string[];
+  disclosedAttrs?: string[];
+  /** The public origin the links point at (ModuleContext.publicOrigin of the request). */
+  origin: string;
+}
+export interface InviteIssued {
+  room: string;
+  /** Opens the call as its host. Keep it with the organiser; it never belongs in an invitation. */
+  hostUrl: string;
+  /** What the guest gets. */
+  guestUrl: string;
+  /** From when and until when the links work (ISO-8601). */
+  opensAt: string;
+  expiresAt: string;
+  mode: Mode;
+  requestedAttrs: string[];
+  disclosedAttrs: string[];
+}
+/** `code`: 'unavailable' | 'invalid start/end' | 'start out of range' | 'duration too long' | a
+ *  WRP policy code (then `rejected` names the attributes). */
+export interface InviteRefused extends Error { code: string; rejected?: string[]; }
+
+/**
  * Something a module offers to do WITH a participant DURING a call — send a form, have a document
  * signed. The host picks it from the call's "Aktionen" menu; the guest agrees and gets the
  * module's page in a panel over the call, with a one-time token in its address
@@ -346,6 +389,8 @@ export interface ModuleContext {
   brandName: string | null;
   /** Actions in a call (ModuleAction): exchange the panel's token, report done. */
   calls: CallPort;
+  /** Scheduled calls (InvitePort). Optional: cores before 2026-12-08 do not have it. */
+  invites?: InvitePort;
   /** Origins that may frame this instance's pages besides itself — the native app's bundle
    *  origin(s), whose call screen opens an action's page in a panel. For `frame-ancestors`. */
   frameOrigins: string[];

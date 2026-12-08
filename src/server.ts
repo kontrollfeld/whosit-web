@@ -595,21 +595,36 @@ app.post('/invite', inviteCors, rateLimit(RATE_LIMIT_INVITE), (req, res) => {
     }
     console.log(`[staff] Termin ausgestellt von "${v.payload.label}"`);
   }
-  const body = (req.body || {}) as Record<string, unknown>;
+  const r = issuePlannedInvite((req.body || {}) as Record<string, unknown>);
+  if (!r.ok) { res.status(r.status).json(r.body); return; }
+  res.json(r.invite);
+});
+
+type PlannedInvite = {
+  room: string; hostToken: string; guestToken: string; nbf: number; exp: number;
+  requestedAttrs: SemanticAttr[]; disclosedAttrs: SemanticAttr[]; mode: Mode;
+};
+/**
+ * Mint the two invitations of one scheduled call — for POST /invite and for a module's
+ * `invites` port alike, so both apply the same window, duration and WRP rules. `via` only
+ * names the caller in the log.
+ */
+function issuePlannedInvite(body: Record<string, unknown>, via?: string):
+  { ok: true; invite: PlannedInvite } | { ok: false; status: number; body: { error: string; message?: string; rejected?: string[] } } {
   const mode: Mode = isMode(body.mode) ? body.mode : 'video';
   const start = Date.parse(String(body.start ?? ''));
   const end = Date.parse(String(body.end ?? ''));
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
-    res.status(400).json({ error: 'invalid start/end' }); return;
+    return { ok: false, status: 400, body: { error: 'invalid start/end' } };
   }
   const now = Date.now();
   // Only an hour of leeway backwards (time zone and clock errors), a good year forwards: a
   // token valid for years is standing access, not an appointment.
   if (start < now - 60 * 60 * 1000 || start > now + INVITE_MAX_AHEAD_S * 1000) {
-    res.status(400).json({ error: 'start out of range' }); return;
+    return { ok: false, status: 400, body: { error: 'start out of range' } };
   }
   if (end - start > INVITE_MAX_DURATION_S * 1000) {
-    res.status(400).json({ error: 'duration too long' }); return;
+    return { ok: false, status: 400, body: { error: 'duration too long' } };
   }
   const room = newPlannedRoomId();
   // The same WRP check as in set-config: what does not pass here must not survive inside a
@@ -623,7 +638,7 @@ app.post('/invite', inviteCors, rateLimit(RATE_LIMIT_INVITE), (req, res) => {
   } catch (e) {
     if (e instanceof PolicyViolationError) {
       auditPolicyViolation(room, undefined, [], e.rejected, 'rejected');
-      res.status(400).json({ error: e.code, message: e.message, rejected: e.rejected }); return;
+      return { ok: false, status: 400, body: { error: e.code, message: e.message, rejected: e.rejected } };
     }
     throw e;
   }
@@ -632,9 +647,9 @@ app.post('/invite', inviteCors, rateLimit(RATE_LIMIT_INVITE), (req, res) => {
   const { hostToken, guestToken } = mintInvitePair({
     room, m: mode, r: requestedAttrs, d: disclosedAttrs, nbf, exp,
   });
-  console.log(`[invite] geplant room=${auditHash('room', room)} mode=${mode} request=[${requestedAttrs.join(',')}] disclose=[${disclosedAttrs.join(',')}] gueltig=${new Date(nbf * 1000).toISOString()}…${new Date(exp * 1000).toISOString()}`);
-  res.json({ room, hostToken, guestToken, nbf, exp, requestedAttrs, disclosedAttrs, mode });
-});
+  console.log(`[invite] geplant${via ? ` via=${via}` : ''} room=${auditHash('room', room)} mode=${mode} request=[${requestedAttrs.join(',')}] disclose=[${disclosedAttrs.join(',')}] gueltig=${new Date(nbf * 1000).toISOString()}…${new Date(exp * 1000).toISOString()}`);
+  return { ok: true, invite: { room, hostToken, guestToken, nbf, exp, requestedAttrs, disclosedAttrs, mode } };
+}
 
 // Apple Wallet appointment pass: a scheduled verified call as .pkpass (Community `wallet-pass`,
 // config-gated — see src/wallet-pass.ts). Stateless: everything the pass
@@ -881,6 +896,28 @@ function moduleContext(id: string): ModuleContext {
       },
     },
     frameOrigins: [...APP_ORIGINS],
+    invites: {
+      available: () => enabledFeatures().has('planned-invites'),
+      issue: (q) => {
+        const refuse = (code: string, rejected?: string[]): never => {
+          throw Object.assign(new Error(`invite refused: ${code}`), { code, rejected });
+        };
+        if (!enabledFeatures().has('planned-invites')) refuse('unavailable');
+        const r = issuePlannedInvite({
+          start: q.start, end: q.end, mode: q.mode,
+          requestedAttrs: q.requestedAttrs, disclosedAttrs: q.disclosedAttrs,
+        }, `module:${id}`);
+        if (!r.ok) return refuse(r.body.error, r.body.rejected);
+        const base = String(q.origin || PUBLIC_URL).replace(/\/+$/, '');
+        const link = (tok: string) => `${base}/?inv=${encodeURIComponent(tok)}`;
+        const i = r.invite;
+        return {
+          room: i.room, hostUrl: link(i.hostToken), guestUrl: link(i.guestToken),
+          opensAt: new Date(i.nbf * 1000).toISOString(), expiresAt: new Date(i.exp * 1000).toISOString(),
+          mode: i.mode, requestedAttrs: i.requestedAttrs, disclosedAttrs: i.disclosedAttrs,
+        };
+      },
+    },
   };
 }
 /** The actions of loaded modules whose feature is on — what a host's "Aktionen" menu offers. */

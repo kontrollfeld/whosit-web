@@ -1003,8 +1003,14 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   - `staff` — the instance's staff links (`EUDI_STAFF_SECRET`); without a secret `active()` is
     false and every token fails, so a module keeps its staff pages closed.
   - `dataDir` — `<EUDI_DATA_DIR or /data>/modules/<id>`, created; `publicOrigin(req)`; `brandName`.
+  - `invites` — **scheduled calls** (`planned-invites`): `issue({ start, end, mode, requestedAttrs,
+    disclosedAttrs, origin })` returns the same host and guest links "Termin planen" makes, with
+    the same window (15 minutes before to two hours after), duration limit and WRP handling as
+    `POST /invite`; a refusal is thrown with its reason as `code`. `available()` is false without
+    `EUDI_INVITE_SECRET`. The module decides who may ask (for example a calendar holding a key it
+    issued); it never sees the invite secret. Absent in cores before 2026-12-08.
   Optional additions to the API, so `coreApi` stays `^1`. Tested in `test:module-presentations`
-  with a throwaway module.
+  and `test:module-invites` with throwaway modules.
 - **Actions in a call** (`actions` in what `register()` returns, ports `ModuleAction`,
   `src/call-actions.ts`): something a module does WITH a guest while the call goes on — a form,
   later a signature or a delivery. One page serves both ways: without a call it asks the wallet
