@@ -2205,6 +2205,36 @@ function setResultCollapsed(c) {
 }
 resultToggle.addEventListener('click', () => setResultCollapsed(!resultBox.classList.contains('collapsed')));
 
+// The invitation card in a running call. Only an open (group) room keeps it — people join over
+// time — and there only for the host: guests do not pass the room on. Once every seat is taken
+// (status.roomFull) there is nobody left to invite. It starts folded to its heading: open, it was
+// the largest thing above the call, while all it is needed for there is one more copy of the link
+// (2026-12-08). What only belongs to preparing a call — appointment, notification, the note on
+// locked settings — style.css hides inside the call.
+const shareToggle = $('share-toggle');
+const shareToggleLabel = $('share-toggle-label');
+let roomFull = false;
+let shareCallFoldInit = false;
+function setShareFolded(c) {
+  shareBox.classList.toggle('call-folded', c);
+  shareToggle.setAttribute('aria-expanded', String(!c));
+  shareToggleLabel.textContent = c ? t('Anzeigen') : t('Ausblenden');
+}
+shareToggle.addEventListener('click', () => setShareFolded(!shareBox.classList.contains('call-folded')));
+function syncShareInCall() {
+  const show = isOpenRoom && isHost() && !roomFull;
+  shareBox.hidden = !show;
+  shareBox.classList.remove('is-next');
+  if (!show || shareCallFoldInit) return;
+  shareCallFoldInit = true;
+  // A call that is running is no appointment: whoever still had "Mit Termin" open gets the
+  // plain link back, which is the one that lets someone in now.
+  if (inviteWhen === 'later' && !inviteCfg) { setInviteWhen('now'); resetPlannedLinks(); }
+  if (shareHint) shareHint.textContent = t('Teile diesen Link, um weitere Personen dazuzuholen.');
+  shareToggle.hidden = false;
+  setShareFolded(true);
+}
+
 // Post-confirm (msg.revealed): the actual values, now sent by the server.
 function renderResult(msg) {
   if (!resultCollapseInit) { resultCollapseInit = true; resultToggle.hidden = false; setResultCollapsed((msg.mode || mode) === 'video'); }
@@ -2244,6 +2274,7 @@ function renderPeerBlocks(container, peers, renderInto, withNames) {
 }
 
 function renderStatus(msg) {
+  roomFull = !!msg.roomFull;
   // "Vor Ort", done: the result stays as it was agreed. Once one side closes it the room no longer
   // reveals anything, and that must not empty the other side's screen.
   if (inPersonDone) { if (msg.revealed) renderResult(msg); return; }
@@ -2281,7 +2312,7 @@ function renderStatus(msg) {
     resultBox.hidden = true;
     setStatus('Am anderen Platz ist jemand Neues. Bitte prüfe und stimme erneut zu.');
   }
-  if (callStarted) { updateChips(msg); updateStepper(2); if (msg.revealed) { renderResult(msg); resultBox.hidden = false; } updateCredBadges(msg); syncTileTicks(msg); return; }
+  if (callStarted) { syncShareInCall(); updateChips(msg); updateStepper(2); if (msg.revealed) { renderResult(msg); resultBox.hidden = false; } updateCredBadges(msg); syncTileTicks(msg); return; }
 
   const peerList = msg.peers || [];
   const peerPresent = peerList.length > 0;
@@ -2346,7 +2377,7 @@ function renderStatus(msg) {
     // people join over time. Hiding it here would leave the host with no way to invite anyone else
     // the moment they had verified themselves, and the link is not recoverable from the review
     // screen. Same rule as the waiting branch a few lines below.
-    shareBox.hidden = !(isOpenRoom && isHost());
+    shareBox.hidden = !(isOpenRoom && isHost()) || roomFull;
     renderReview(msg);
     reviewBox.hidden = false;
     reviewWait.hidden = true; setConfirmWaiting(false);
@@ -2371,7 +2402,7 @@ function renderStatus(msg) {
   // Open room: confirmed but fewer than 2 present → wait (host keeps the invite link visible).
   if (isOpenRoom && msg.self.confirmed && !msg.revealed) {
     setupBox.hidden = true; authBox.hidden = true; startBar.hidden = true;
-    shareBox.hidden = !isHost();
+    shareBox.hidden = !isHost() || roomFull;
     setStatus('Zugestimmt ✓ – warte auf weitere Teilnehmer …');
     return;
   }
@@ -3585,8 +3616,7 @@ function revealCall() {
   // space next to video/chat.
   if (headerSub) headerSub.hidden = true;
   reviewBox.hidden = true; setupBox.hidden = true; authBox.hidden = true;
-  // In an open room keep the invite link visible during the call so more guests can join.
-  shareBox.hidden = !isOpenRoom;
+  syncShareInCall();
   if (anyConnected()) setStatus('Verbunden ✓ – Ende-zu-Ende verschlüsselt.');
   updateStepper(2);
   if (mode === 'video') { peersBox.hidden = false; callBanner.hidden = true; applyStage(); }

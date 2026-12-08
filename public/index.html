@@ -322,7 +322,10 @@
 
     <!-- Invitation -->
     <section id="share" class="card" hidden>
-      <h2><svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg><span data-i18n>Jemanden einladen</span></h2>
+      <h2><svg class="h-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg><span data-i18n>Jemanden einladen</span>
+        <!-- Only in a running group call, where the card starts folded (app.js syncShareInCall). -->
+        <button id="share-toggle" class="collapse-btn" type="button" aria-expanded="true" aria-controls="share" hidden><span id="share-toggle-label" data-i18n>Ausblenden</span></button>
+      </h2>
       <!-- One action, two variants: invite now or with an appointment (Pro calendar-invite;
            the segment stays hidden without the capability). The link row applies to both. -->
       <div class="seg invite-when" id="invite-when-seg" role="group" aria-label="Wann" data-i18n-attr="aria-label" hidden>

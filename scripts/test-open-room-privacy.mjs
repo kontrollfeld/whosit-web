@@ -27,6 +27,9 @@
  *   - the confirmed participants likewise see nothing of the unconfirmed joiner
  *   - after the joiner confirms, the values DO arrive — otherwise this test would be vacuous
  *
+ * Alongside, because it needs the same room: `roomFull` turns true exactly when the last seat is
+ * taken (EUDI_MAX_PARTICIPANTS=3 here) — the host's invitation card goes by it.
+ *
  * Usage: npm run test:openroom
  */
 import { spawn } from 'node:child_process';
@@ -135,6 +138,8 @@ function startApp() {
       // Open rooms need the multi-party capability, which is in Community, so the plain
       // default edition is exactly the case this test has to cover.
       EUDI_EDITION: 'community',
+      // Three seats: host and guest 1 leave one free, guest 2 takes the last.
+      EUDI_MAX_PARTICIPANTS: '3',
       EUDIPLO_BASE_URL: `http://127.0.0.1:${VERIFIER_PORT}`,
       EUDIPLO_CLIENT_ID: 'test-tenant',
       EUDIPLO_CLIENT_SECRET: 'test-tenant-secret',
@@ -202,11 +207,17 @@ try {
     !!host.last('status').peers[0].name && !!host.last('status').peers[0].claims,
     'the two confirmed participants see nothing — the test would be meaningless');
 
+  check('a seat is still free with two of three present', host.last('status').roomFull === false,
+    `roomFull=${host.last('status').roomFull} — the host would lose the invitation link too early`);
+
   // --- guest 2 joins and verifies, but does NOT confirm ------------------------------------
   const { who: guest2, url: guest2Url } = await joinAndGetWebhook(roomId);
   clients.push(guest2);
   await present(guest2Url, { given_name: 'Erika', family_name: 'Mustermann' });
   await untilStatus(guest2, (m) => m.self.verified === true && m.peers.length >= 2);
+  const fullForHost = await untilStatus(host, (m) => m.peers.length === 2).then((m) => m.roomFull);
+  check('the room reports full once the last seat is taken', fullForHost === true,
+    `roomFull=${fullForHost} — the host would keep offering a link that ends in "room full"`);
 
   console.log('\nWhat an unconfirmed joiner receives');
   {

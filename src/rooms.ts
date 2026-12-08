@@ -257,7 +257,7 @@ export function joinRoom(
     // their seat would go to the newcomer, and the host returning within the grace window would
     // come back as a guest (security audit 2026-11-11). A room whose host dropped out briefly is
     // full until the host is back or the grace window ends.
-    const ghost = room.participants.find((p) => p.role !== 'caller' && (!p.ws || p.ws.readyState !== 1));
+    const ghost = room.participants.find(isGhostGuest);
     if (ghost) {
       if (ghost.graceTimer) clearTimeout(ghost.graceTimer);
       ghost.left = true;
@@ -277,6 +277,19 @@ export function joinRoom(
   withdrawConsents(room);
   room.participants.push(participant);
   return { room, participant, resumed: false };
+}
+
+/** A guest whose connection is gone, still inside the grace window: join() hands that seat to a
+ *  newcomer. Never the host — see the eviction in join(). */
+function isGhostGuest(p: Participant): boolean {
+  return p.role !== 'caller' && (!p.ws || p.ws.readyState !== 1);
+}
+
+/** Whether join() would still seat one more person: below the limit, or a seat held only by a
+ *  guest whose connection is gone. The host's invitation card asks this, so it never offers a
+ *  link that would end in "room full". */
+export function hasFreeSeat(room: Room, maxParticipants: number): boolean {
+  return room.participants.length < maxParticipants || room.participants.some(isGhostGuest);
 }
 
 function newParticipant(clientId: string, ws: WebSocket, role: Role): Participant {

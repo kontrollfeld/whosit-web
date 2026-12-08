@@ -67,7 +67,7 @@ assertHostGateOrExit(
   policyDescriptor().walletRequestable.includes('family_name'),
 );
 import type { Room, Participant, Role, Mode } from './rooms';
-import { linkPair, isLinked, isMode, clientModes, pageProtocol, PROTOCOL, MIN_PAGE_PROTOCOL } from './rooms';
+import { linkPair, isLinked, isMode, clientModes, pageProtocol, PROTOCOL, MIN_PAGE_PROTOCOL, hasFreeSeat } from './rooms';
 import { loadExtensions } from './module-loader';
 import { communityRoomStore, noopVerificationSink } from './core/community';
 import type { Extensions, ModuleContext, SignalingPlugin, VerificationEvent, VerificationEventType } from './core/ports';
@@ -1665,6 +1665,9 @@ function broadcastStatus(room: Room): void {
       revealed,
       multiParty,
       openRoom,
+      // Open room only: no seat left for one more person. The host's invitation card goes away
+      // then — a link it offered would only end in "room full".
+      roomFull: openRoom && !hasFreeSeat(room, maxParticipants()),
       starting: room.starting,
       reviewOpen,
       self: {

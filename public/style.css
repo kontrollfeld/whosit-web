@@ -1571,6 +1571,13 @@ body.wm-open { overflow: hidden; }
 .collapse-btn:hover { background: var(--surface-2); color: var(--accent); transform: none; filter: none; }
 #result.collapsed .review-grid, #result.collapsed > .hint { display: none; }
 #result.collapsed { padding-bottom: 14px; }
+/* the invitation card in a running group call (app.js syncShareInCall): folded to its heading,
+   and without what only belongs to preparing a call */
+body.in-call #share > h2 { display: flex; align-items: center; gap: 8px; }
+body:not(.in-call) #share-toggle { display: none; }
+body.in-call #share.call-folded > :not(h2) { display: none; }
+body.in-call #share.call-folded { padding-bottom: 14px; }
+body.in-call #share :is(#invite-when-seg, #invite-lock-note, #schedule-block, #schedule-share, #host-link-row, #host-link-hint, #notify-btn) { display: none; }
 
 /* ==== in-call credential requests (Pro): host panel · consent modal · tile badge ==== */
 
