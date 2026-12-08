@@ -12,12 +12,14 @@
  *     what is asked for) or, with EUDI_WRP_STRICT=on, refused and named.
  *   - Without an invite secret the port says so (`available()` false) and refuses.
  *   - The guest link really opens the room as the guest.
+ *   - `revoke(room)` withdraws both links at once (reason `revoked`, before any time check), only
+ *     for scheduled rooms, idempotently, and still after a restart; other appointments stay valid.
  *   - The log names the module, never the tokens.
  *
  * Usage: npm run test:module-invites
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,13 +56,18 @@ module.exports.register = () => ({
       try { res.json(ctx.invites.issue({ ...req.body, origin: ctx.publicOrigin(req) })); }
       catch (e) { res.status(400).json({ code: e.code, rejected: e.rejected || null }); }
     });
+    r.post('/absagen', (req, res) => {
+      try { ctx.invites.revoke(req.body.room); res.json({ ok: true }); }
+      catch (e) { res.status(400).json({ code: e.code }); }
+    });
   },
 });
 `);
 
 const logs = new Map();
 function start(port, extra = {}) {
-  const log = [];
+  // Kept across a restart of the same port, so the log checks see both runs.
+  const log = logs.get(port) || [];
   logs.set(port, log);
   const proc = spawn('npx', ['tsx', 'src/server.ts'], {
     cwd: root, detached: true,
@@ -87,13 +94,13 @@ async function ready(port) {
   }
   throw new Error(`server on ${port} did not start:\n${(logs.get(port) || []).join('')}`);
 }
-const post = async (port, body) => {
-  const r = await fetch(`http://127.0.0.1:${port}/termine/termin`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const post = async (port, body, weg = 'termin') => {
+  const r = await fetch(`http://127.0.0.1:${port}/termine/${weg}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   return { status: r.status, json: await r.json() };
 };
-function join1({ roomId, inv, clientId }) {
+function join1({ roomId, inv, clientId }, port = PORT) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${PORT}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
     const timer = setTimeout(() => { ws.close(); reject(new Error('timeout')); }, 8000);
     ws.on('open', () => ws.send(JSON.stringify({ type: 'join', roomId, clientId, inv, arrival: 'invited' })));
     ws.on('message', (raw) => {
@@ -142,6 +149,33 @@ try {
   const pol = await post(STRICT_PORT, { ...soon, requestedAttrs: ['birth_date'] });
   check('with EUDI_WRP_STRICT=on it is refused, and named', pol.status === 400 && pol.json.code && (pol.json.rejected || []).includes('birth_date'), JSON.stringify(pol.json));
 
+  console.log('\nWithdrawing an appointment');
+  const later = { start: new Date(now + 3 * 86400_000).toISOString(), end: new Date(now + 3 * 86400_000 + 1800_000).toISOString() };
+  const keep = await post(PORT, soon);
+  var gone = await post(PORT, later);
+  const tokOf = (url) => new URL(url).searchParams.get('inv');
+  const abs = await post(PORT, { room: gone.json.room }, 'absagen');
+  check('revoke() accepts a scheduled room', abs.status === 200, JSON.stringify(abs.json));
+  const gastWeg = await join1({ roomId: gone.json.room, inv: tokOf(gone.json.guestUrl), clientId: 'gast-abgesagt' });
+  check('the guest link is refused as revoked — not "too early", though the appointment is days away', gastWeg.type === 'invite-invalid' && gastWeg.reason === 'revoked', JSON.stringify(gastWeg));
+  const hostWeg = await join1({ roomId: gone.json.room, inv: tokOf(gone.json.hostUrl), clientId: 'host-abgesagt' });
+  check('so is the host link', hostWeg.type === 'invite-invalid' && hostWeg.reason === 'revoked', JSON.stringify(hostWeg));
+  const anderer = await join1({ roomId: keep.json.room, inv: tokOf(keep.json.guestUrl), clientId: 'gast-bleibt' });
+  check('another appointment is untouched', anderer.type === 'joined', JSON.stringify(anderer).slice(0, 200));
+  check('withdrawing twice is fine', (await post(PORT, { room: gone.json.room }, 'absagen')).status === 200);
+  const keinPlan = await post(PORT, { room: 'spontaner-raum-123' }, 'absagen');
+  check('a room that is not a scheduled call is refused', keinPlan.status === 400 && keinPlan.json.code === 'not-planned', JSON.stringify(keinPlan.json));
+  const datei = JSON.parse(readFileSync(join(work, `daten-${PORT}`, 'revoked-invites.json'), 'utf8'));
+  check('kept in the data directory: room ids and an expiry, nothing else', Object.keys(datei).join() === 'rooms' && Object.keys(datei.rooms).join() === gone.json.room
+    && datei.rooms[gone.json.room] > Date.now() / 1000 + 400 * 86400, JSON.stringify(datei));
+  // A restart: the list is read back.
+  process.kill(-procs[0].pid);
+  await new Promise((r) => setTimeout(r, 800));
+  procs[0] = start(PORT);
+  await ready(PORT);
+  const nachNeustart = await join1({ roomId: gone.json.room, inv: tokOf(gone.json.guestUrl), clientId: 'gast-nach-neustart' });
+  check('still refused after a restart', nachNeustart.type === 'invite-invalid' && nachNeustart.reason === 'revoked', JSON.stringify(nachNeustart));
+
   console.log('\nWithout an invite secret');
   const off = await (await fetch(`http://127.0.0.1:${OFF_PORT}/termine/da`)).json();
   check('available() is false', off.port === true && off.available === false, JSON.stringify(off));
@@ -151,6 +185,7 @@ try {
   console.log('\nThe log');
   const log = logs.get(PORT).join('');
   check('names the module', /\[invite\] geplant via=module:demo-termine /.test(log), log.split('\n').filter((l) => l.includes('[invite]')).join(' | '));
+  check('names a withdrawal and its module, the room only as a hash', /\[invite\] zurückgezogen via=module:demo-termine room=/.test(log) && !log.includes(gone.json.room), log.split('\n').filter((l) => l.includes('zurückgezogen')).join(' | '));
   const tok = new URL(ok.json.guestUrl).searchParams.get('inv');
   check('never a token', !log.includes(tok.split('.')[1]) && !log.includes(new URL(ok.json.hostUrl).searchParams.get('inv').split('.')[1]));
 } catch (e) {

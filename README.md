@@ -1009,6 +1009,12 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
     `POST /invite`; a refusal is thrown with its reason as `code`. `available()` is false without
     `EUDI_INVITE_SECRET`. The module decides who may ask (for example a calendar holding a key it
     issued); it never sees the invite secret. Absent in cores before 2026-12-08.
+    `revoke(room)` withdraws a scheduled call for good: both links are refused from then on
+    (reason `revoked`, shown to the guest as "abgesagt oder verschoben"), also after a restart —
+    for a cancelled appointment and for the old links of a moved one. The list is
+    `<EUDI_DATA_DIR or /data>/revoked-invites.json`: room ids and an expiry (401 days, the longest
+    a link can live), nothing else. Refuses a room id that is not a scheduled call's
+    (`not-planned`). Absent in cores before 2026-12-09.
   Optional additions to the API, so `coreApi` stays `^1`. Tested in `test:module-presentations`
   and `test:module-invites` with throwaway modules.
 - **Actions in a call** (`actions` in what `register()` returns, ports `ModuleAction`,

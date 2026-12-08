@@ -705,7 +705,8 @@
     "Beide haben zugestimmt": "Both have agreed",
     "Beide haben zugestimmt ✓": "Both have agreed ✓",
     "Angaben vor Ort": "Details on site",
-    "Abgeschlossen um {time} Uhr": "Completed at {time}"
+    "Abgeschlossen um {time} Uhr": "Completed at {time}",
+    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "This appointment was cancelled or moved. The link no longer works — if it was moved, a new invitation is on its way."
   },
   "fr": {
     "Video-, Audio- oder Chat-Anruf, bei dem ihr sicher wisst, mit wem ihr sprecht. Beide Seiten können sich per <strong>EUDI-Wallet</strong> ausweisen — und sehen <strong>vor dem Verbinden</strong>, was geteilt wird.": "Un appel vidéo, audio ou chat où vous savez avec certitude à qui vous parlez. Chaque partie peut s'identifier avec son <strong>portefeuille EUDI</strong> — et voir <strong>avant la connexion</strong> ce qui sera partagé.",
@@ -1413,6 +1414,7 @@
     "Beide haben zugestimmt": "Les deux ont accepté",
     "Beide haben zugestimmt ✓": "Les deux ont accepté ✓",
     "Angaben vor Ort": "Informations sur place",
-    "Abgeschlossen um {time} Uhr": "Terminée à {time}"
+    "Abgeschlossen um {time} Uhr": "Terminée à {time}",
+    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "Ce rendez-vous a été annulé ou déplacé. Le lien n’est plus valable — en cas de déplacement, une nouvelle invitation vous parvient."
   }
 }

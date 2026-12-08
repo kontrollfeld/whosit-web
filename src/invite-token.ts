@@ -25,6 +25,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import type { Mode } from './rooms';
 import type { SemanticAttr } from './credential-profiles';
+import { isRevoked } from './invite-revocations';
 
 const SECRET = (process.env.EUDI_INVITE_SECRET || '').trim();
 
@@ -87,6 +88,7 @@ export type InviteReason =
   | 'signature'      // not signed by this instance (or altered)
   | 'version'        // unknown payload version
   | 'room-mismatch'  // the invitation is for a different room
+  | 'revoked'        // withdrawn: the appointment was cancelled or moved (./invite-revocations)
   | 'too-early'      // the appointment is still in the future
   | 'expired';       // the appointment is over
 
@@ -132,6 +134,9 @@ export function verifyInvite(tok: unknown): InviteResult {
   if (typeof payload.nbf !== 'number' || typeof payload.exp !== 'number') {
     return { ok: false, reason: 'malformed' };
   }
+
+  // Before the time window: a cancelled appointment must not tell its guest to come back later.
+  if (isRevoked(payload.room)) return { ok: false, reason: 'revoked' };
 
   const now = Date.now() / 1000;
   if (now < payload.nbf) return { ok: false, reason: 'too-early', opensAt: payload.nbf };

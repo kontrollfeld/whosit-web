@@ -304,6 +304,13 @@ export interface InvitePort {
   available(): boolean;
   /** Mint the pair. Throws an `InviteRefused` (as an Error with `code`) when the core says no. */
   issue(req: InviteRequest): InviteIssued;
+  /**
+   * Withdraw a scheduled call: both its links stop working at once, for good. For a cancelled
+   * appointment, and for the old links of a moved one. Idempotent. Throws with `code`
+   * 'not-planned' for a room id that is not a scheduled call's, 'unavailable' when the list
+   * cannot be written. Optional: cores before 2026-12-09 do not have it.
+   */
+  revoke?(room: string): void;
 }
 export interface InviteRequest {
   /** ISO-8601. */

@@ -3901,6 +3901,10 @@ function showInviteProblem(reason, opensAt, startsAt) {
     startInviteWait(opensAt);
     return;
   }
+  if (reason === 'revoked') {
+    setStatus('Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.');
+    return;
+  }
   if (reason === 'expired') {
     setStatus('Dieser Termin-Link ist abgelaufen. Bitte lass dir eine neue Einladung schicken.');
     restartLabel.textContent = t('Neuen Anruf starten');

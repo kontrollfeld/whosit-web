@@ -87,6 +87,7 @@ import {
   inviteConfigured, isPlannedRoomId, mintInvitePair, newPlannedRoomId, verifyInvite,
   verifyInviteForRoom, type InvitePayload,
 } from './invite-token';
+import { revokeRoom } from './invite-revocations';
 
 /**
  * Keep a disconnected participant this long so it can resume.
@@ -916,6 +917,13 @@ function moduleContext(id: string): ModuleContext {
           opensAt: new Date(i.nbf * 1000).toISOString(), expiresAt: new Date(i.exp * 1000).toISOString(),
           mode: i.mode, requestedAttrs: i.requestedAttrs, disclosedAttrs: i.disclosedAttrs,
         };
+      },
+      revoke: (room) => {
+        const refuse = (code: string): never => { throw Object.assign(new Error(`revoke refused: ${code}`), { code }); };
+        if (typeof room !== 'string' || !isPlannedRoomId(room) || !/^[A-Za-z0-9_-]{8,64}$/.test(room)) refuse('not-planned');
+        try { revokeRoom(room); }
+        catch (e: any) { console.error(`[invite] Widerruf nicht gespeichert: ${e?.message || e}`); refuse('unavailable'); }
+        console.log(`[invite] zurückgezogen via=module:${id} room=${auditHash('room', room)}`);
       },
     },
   };
