@@ -1268,6 +1268,12 @@ details.policy-note .policy-official { font-style: italic; }
      not beside an empty column. */
   body.has-head.in-call .setup-columns { row-gap: 0; grid-template-columns: minmax(0, 1fr); }
   body.has-head.in-call .setup-columns-right { grid-column: 1; }
+  /* Without a stage (chat, audio) the call runs in the reading column, head and chat alike — and
+     so does what sits between them: the invitation card and the shared data kept the setup's
+     1180px and stood out on both sides (2026-12-11). */
+  body.has-head.in-call:not(:has(#peers.fluid:not([hidden]))) .setup-columns {
+    width: auto; margin-left: 0; transform: none;
+  }
   /* The steps start where the status line's text starts, not in the middle of the column. */
   body.in-call:has(#peers.fluid:not([hidden])) .stepper { justify-content: flex-start; padding-left: 14px; }
 }
