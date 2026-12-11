@@ -558,6 +558,8 @@ function buildSetup() {
   }
   // "Allow more guests later" — only meaningful with the multi-party capability.
   openroomRow.hidden = !capOn('multi-party');
+  // Scheduled call: the setup shows what the invitation holds, the group setting included.
+  if (inviteCfg) openroomToggle.checked = inviteCfg.group;
   openroomToggle.addEventListener('change', onConfigChange);
   const c = currentAttrs();
   updatePreview(c.requestedAttrs, c.disclosedAttrs);
@@ -842,6 +844,7 @@ function parseInviteCfg(tok) {
       mode: j.m,
       request: Array.isArray(j.r) ? j.r : [],
       disclose: Array.isArray(j.d) ? j.d : [],
+      group: j.g === true,
       nbf: j.nbf, exp: j.exp,
     };
   } catch { return null; }
@@ -1069,7 +1072,7 @@ let plannedHostUrl = null;
 let plannedPending = false;
 
 function plannedConfigKey(range, c) {
-  return JSON.stringify([mode, c.requestedAttrs, c.disclosedAttrs, range.start.toISOString(), range.end.toISOString()]);
+  return JSON.stringify([mode, c.requestedAttrs, c.disclosedAttrs, openroomToggle.checked, range.start.toISOString(), range.end.toISOString()]);
 }
 function resetPlannedLinks() {
   plannedInvite = null; plannedGuestUrl = null; plannedHostUrl = null;
@@ -1099,6 +1102,8 @@ async function ensurePlannedInvite() {
         mode,
         requestedAttrs: c.requestedAttrs,
         disclosedAttrs: c.disclosedAttrs,
+        // "Gruppenanruf" travels in the invitation: a scheduled room cannot be reconfigured later.
+        openRoom: openroomToggle.checked,
         start: range.start.toISOString(),
         end: range.end.toISOString(),
       }),

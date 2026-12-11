@@ -603,7 +603,7 @@ app.post('/invite', inviteCors, rateLimit(RATE_LIMIT_INVITE), (req, res) => {
 
 type PlannedInvite = {
   room: string; hostToken: string; guestToken: string; nbf: number; exp: number;
-  requestedAttrs: SemanticAttr[]; disclosedAttrs: SemanticAttr[]; mode: Mode;
+  requestedAttrs: SemanticAttr[]; disclosedAttrs: SemanticAttr[]; mode: Mode; openRoom: boolean;
 };
 /**
  * Mint the two invitations of one scheduled call — for POST /invite and for a module's
@@ -645,11 +645,13 @@ function issuePlannedInvite(body: Record<string, unknown>, via?: string):
   }
   const nbf = Math.floor(start / 1000) - INVITE_LEAD_S;
   const exp = Math.floor(end / 1000) + INVITE_TRAIL_S;
+  // Group call: the same rule as set-config's openRoom — only where multi-party is on.
+  const openRoom = body.openRoom === true && isMultiParty();
   const { hostToken, guestToken } = mintInvitePair({
-    room, m: mode, r: requestedAttrs, d: disclosedAttrs, nbf, exp,
+    room, m: mode, r: requestedAttrs, d: disclosedAttrs, nbf, exp, ...(openRoom ? { g: true as const } : {}),
   });
-  console.log(`[invite] geplant${via ? ` via=${via}` : ''} room=${auditHash('room', room)} mode=${mode} request=[${requestedAttrs.join(',')}] disclose=[${disclosedAttrs.join(',')}] gueltig=${new Date(nbf * 1000).toISOString()}…${new Date(exp * 1000).toISOString()}`);
-  return { ok: true, invite: { room, hostToken, guestToken, nbf, exp, requestedAttrs, disclosedAttrs, mode } };
+  console.log(`[invite] geplant${via ? ` via=${via}` : ''} room=${auditHash('room', room)} mode=${mode} gruppe=${openRoom} request=[${requestedAttrs.join(',')}] disclose=[${disclosedAttrs.join(',')}] gueltig=${new Date(nbf * 1000).toISOString()}…${new Date(exp * 1000).toISOString()}`);
+  return { ok: true, invite: { room, hostToken, guestToken, nbf, exp, requestedAttrs, disclosedAttrs, mode, openRoom } };
 }
 
 // Apple Wallet appointment pass: a scheduled verified call as .pkpass (Community `wallet-pass`,
@@ -2355,6 +2357,10 @@ wss.on('connection', (ws, request) => {
       endRunsOf(participant);
       ext.roomStore.remove(room, participant);
       participantLeft(room, room.participants.length);
+      // A group call goes on without them: the others need the new state — who is still there,
+      // and that a seat is free again (roomFull), or the host's invitation card stays away. A call
+      // for two simply ends with the hangup above.
+      if (room.openRoom && room.participants.length) broadcastStatus(room);
     }
   };
   // Never let one message take the process down: an async handler that throws is an unhandled
@@ -2534,7 +2540,19 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
 
   // A scheduled room's roles come from the invitation alone; arrival only speaks for ad-hoc rooms.
   // Ad-hoc rooms hold two unless the host ticked "Gruppenanruf"; scheduled rooms keep their rules.
-  const joinOpts = { reclaimRole: wanted, arrival: invite ? undefined : arrival, groupOnlyIfOpen: !invite };
+  //
+  // In a scheduled GROUP call every guest comes through the same guest link, so that link cannot
+  // own a seat: reclaiming by role handed each newcomer the seat of the guest before them and threw
+  // that guest out (reported 2026-12-11). A group guest therefore takes a seat of their own, like a
+  // guest in an ad-hoc group room; the same browser still resumes its seat by its client id, and a
+  // dropped guest's seat is freed for a newcomer as there. The host link keeps reclaiming the
+  // host's seat — there is one host.
+  const groupGuest = !!invite && invite.g === true && isMultiParty() && wanted === 'callee';
+  const joinOpts = {
+    reclaimRole: groupGuest ? undefined : wanted,
+    arrival: invite ? (groupGuest ? 'invited' as const : undefined) : arrival,
+    groupOnlyIfOpen: !invite,
+  };
   let result = ext.roomStore.join(roomId, ws, clientId, maxParticipants(), joinOpts);
   // The same browser returns with the OTHER invitation of the room — it held the guest seat and
   // now brings the host link, or the other way round. The store resumes by browser, so it hands
@@ -2577,6 +2595,7 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
       room.mode = invite.m;
       room.requestedAttrs = invite.r;
       room.disclosedAttrs = invite.d;
+      room.openRoom = invite.g === true && isMultiParty();
       room.configPinned = true;
     }
   }

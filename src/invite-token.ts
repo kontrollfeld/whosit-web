@@ -58,6 +58,11 @@ export interface InvitePayload {
   /** Valid from / until, seconds since epoch. */
   nbf: number;
   exp: number;
+  /** Group call ("Gruppenanruf"): more than one guest, each through the same guest link, each on a
+   *  seat of their own. Absent in a call for two — then the guest link owns the one guest seat and
+   *  takes it over (see handleJoin in ./server). Optional, so links issued before it read as a call
+   *  for two, which is what they were. */
+  g?: true;
 }
 
 const b64url = (b: Buffer): string =>
