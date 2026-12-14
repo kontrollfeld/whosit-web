@@ -123,7 +123,7 @@ async function present(offerId, identity) {
  * A participant as an object: collects every message and allows targeted waiting.
  * Without that collection a test would miss a message that arrives before the wait begins.
  */
-function participant(port, { roomId, clientId, wantAuth, inv, arrival }) {
+function participant(port, { roomId, clientId, wantAuth, inv, arrival, hostSession }) {
   const seen = [];
   const ws = new WebSocket(`ws://127.0.0.1:${port}`);
   const p = {
@@ -146,11 +146,27 @@ function participant(port, { roomId, clientId, wantAuth, inv, arrival }) {
     close: () => ws.close(),
   };
   ws.on('message', (raw) => { try { seen.push(JSON.parse(raw.toString())); } catch {} });
-  ws.on('open', () => p.send({ type: 'join', roomId, clientId, wantAuth, inv, arrival }));
+  ws.on('open', () => p.send({ type: 'join', roomId, clientId, wantAuth, inv, arrival, hostSession }));
   return p;
 }
 
 const room = () => randomUUID(); // satisfies /^[A-Za-z0-9_-]{8,64}$/
+
+/** The `auth` that came after `prev` — the next offer, not the one already answered. */
+async function nextAuth(p, prev, ms = 6000) {
+  return p.wait('auth', (m) => offerIdOf(m.uri) !== offerIdOf(prev.uri), ms);
+}
+
+/** Sign in on the gated instance and then show the ID for the call: two presentations. */
+async function signInAndPresent(p, identity) {
+  const login = await p.wait('auth');
+  await present(offerIdOf(login.uri), identity);
+  const admitted = await p.wait('host-admitted');
+  const forCall = await nextAuth(p, login);
+  await present(offerIdOf(forCall.uri), identity);
+  await p.wait('status', (m) => m.self?.verified === true);
+  return admitted.session;
+}
 
 // ------------------------------------------------------------------ Server ----
 const logs = new Map();
@@ -249,12 +265,54 @@ try {
     JSON.stringify(ta1) === JSON.stringify([{ type: 'etsi_tl', values: [{ trustListId: 'pid-issuers' }] }]),
     JSON.stringify(ta1));
 
-  console.log('\nA listed name gets through');
+  console.log('\nA listed name signs in — and that is all the first presentation does');
   const p1 = await present(offerIdOf(auth1.uri), { given_name: 'Erika', family_name: 'Mustermann' });
   check('webhook accepted', p1.status === 200, `status=${p1.status}`);
-  const st1 = await host1.wait('status', (m) => m.self?.verified === true);
-  check('the host counts as verified', st1.self.verified === true);
+  const adm1 = await host1.wait('host-admitted');
+  check('the host is told they are signed in, with a token for the tab', typeof adm1.session === 'string' && adm1.session.length > 20, JSON.stringify(adm1));
+  const payload1 = Buffer.from(String(adm1.session).split('.')[0] || '', 'base64url').toString('utf8');
+  check('the token names nobody', !/Mustermann|Erika/i.test(payload1) && !/Mustermann|Erika/i.test(adm1.session), payload1);
+  const st1 = await host1.wait('status', (m) => m.self?.admitted === true);
+  check('signed in, but not yet identified for a call', st1.self.verified !== true, `verified=${st1.self.verified}`);
+  const callAuth1 = await nextAuth(host1, auth1);
+  check('a fresh offer follows at once, for the call', !!callAuth1 && offerIdOf(callAuth1.uri) !== offerIdOf(auth1.uri));
+  const asked1b = requestedClaims(offerIdOf(callAuth1.uri));
+  check('the call offer asks for both names too', asked1b.has('given_name') && asked1b.has('family_name'), [...asked1b].join(','));
+  host1.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'] });
+  const st1c = await host1.wait('status', (m) => m.mode === 'chat');
+  check('signed in, the host may arrange the call before presenting for it', st1c.mode === 'chat');
+  const authAfterConfig = [...host1.seen].reverse().find((m) => m.type === 'auth');
+  await present(offerIdOf(authAfterConfig.uri), { given_name: 'Erika', family_name: 'Mustermann' });
+  const st1b = await host1.wait('status', (m) => m.self?.verified === true);
+  check('the second presentation identifies the host for the call', st1b.self.verified === true && st1b.self.admitted === true);
   check('no rejection', !host1.find('host-denied'));
+
+  console.log('\nSigned in for the tab: a new page needs no second sign-in');
+  const r1b = room();
+  const host1b = participant(GATED_PORT, { roomId: r1b, clientId: 'c-host-1b', hostSession: adm1.session });
+  sockets.push(host1b);
+  const st1d = await host1b.wait('status', (m) => m.self?.admitted === true, 4000).catch(() => null);
+  check('the tab\'s sign-in admits the host at once', !!st1d, JSON.stringify([...host1b.seen].reverse().find((m) => m.type === 'status')?.self));
+  check('without another sign-in presentation', !host1b.find('host-admitted'));
+  check('but not identified for the call', st1d?.self?.verified !== true);
+  const auth1d = await host1b.wait('auth');
+  await present(offerIdOf(auth1d.uri), { given_name: 'Erika', family_name: 'Mustermann' });
+  check('one presentation for the call is enough', !!(await host1b.wait('status', (m) => m.self?.verified === true).catch(() => null)));
+  check('and it is not taken for a sign-in', !host1b.find('host-admitted'));
+
+  console.log('\nA forged or foreign token admits nobody');
+  const forged = adm1.session.slice(0, -2) + (adm1.session.endsWith('AA') ? 'BB' : 'AA');
+  for (const [name, tok] of [['a changed signature', forged], ['a token of another shape', 'eyJ2IjoxfQ'], ['a long string', 'x'.repeat(2000)]]) {
+    const h = participant(GATED_PORT, { roomId: room(), clientId: `c-forge-${name.length}`, hostSession: tok });
+    sockets.push(h);
+    await h.wait('auth');
+    await new Promise((r) => setTimeout(r, 200));
+    check(`${name}: not admitted`, !h.seen.some((m) => m.type === 'status' && m.self?.admitted === true));
+  }
+  const onOpen = participant(OPEN_PORT, { roomId: room(), clientId: 'c-open-token', hostSession: adm1.session });
+  sockets.push(onOpen);
+  await onOpen.wait('auth');
+  check('the token of one instance means nothing on another', !onOpen.find('host-admitted'));
 
   console.log('\nThe given name stays requested even after setup');
   // The bug sat exactly here: set-config passed the client's list on instead of the enforced
@@ -325,9 +383,7 @@ try {
   const auth6 = await host6.wait('auth');
   host6.send({ type: 'set-config', mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: ['family_name'] });
   await new Promise((r) => setTimeout(r, 400));
-  const auth6b = [...host6.seen].reverse().find((m) => m.type === 'auth');
-  await present(offerIdOf(auth6b.uri), { given_name: 'Erika', family_name: 'Mustermann' });
-  await host6.wait('status', (m) => m.self?.verified === true);
+  await signInAndPresent(host6, { given_name: 'Erika', family_name: 'Mustermann' });
   const guest6 = participant(GATED_PORT, { roomId: r6, clientId: 'c-guest-6' });
   sockets.push(guest6);
   const authGuest = await guest6.wait('auth');
@@ -365,7 +421,7 @@ try {
   host9.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'], openRoom: true });
   await new Promise((r) => setTimeout(r, 400));
   const after9 = [...host9.seen].reverse().find((m) => m.type === 'status');
-  check('an unverified host cannot change the arrangement', after9?.mode === before9.mode && after9?.openRoom === before9.openRoom, `${before9.mode} -> ${after9?.mode}`);
+  check('a host who has not signed in cannot change the arrangement', after9?.mode === before9.mode && after9?.openRoom === before9.openRoom, `${before9.mode} -> ${after9?.mode}`);
 
   console.log('\nA guest seat does not become the host seat (same browser, other invitation)');
   // A scheduled call whose guest presents nothing: the guest counts as verified at once. The same
@@ -400,6 +456,7 @@ try {
   const gatedLog = (logs.get(GATED_PORT) || []).join('');
   const auditLines = gatedLog.split('\n').filter((z) => z.includes('[audit]'));
   check('the host-denied event is recorded', auditLines.some((z) => z.includes('host-denied')));
+  check('the sign-in is recorded as host-admitted', auditLines.some((z) => z.includes('host-admitted')));
   const names = ['Meier', 'Mustermann', 'Erika', 'Hans-Peter', 'Wilhelmine', 'Unbekannt', 'Mallory'];
   const leaked = names.filter((n) => auditLines.some((z) => z.includes(n)));
   check('no name in the verification record', leaked.length === 0, `found: ${leaked.join(',')}`);

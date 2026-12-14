@@ -210,6 +210,17 @@ export function mayHost(familyName?: string, givenName?: string): boolean {
   return current().some((e) => e.family === f && e.given === g);
 }
 
+/** The list as it stands now, normalised — for ./host-session, which compares keyed digests of
+ *  these entries instead of names it never stores. */
+export function currentHostEntries(): readonly { family: string; given: string }[] {
+  return current();
+}
+
+/** The same normalisation the list uses, for a name that comes from a presentation. */
+export function normalizeHostName(s: string): string {
+  return normalize(s);
+}
+
 /**
  * What the host MUST disclose for the gate to work at all.
  *

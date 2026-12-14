@@ -196,6 +196,8 @@ export function renderPrivacy(placeholder: string, d: PrivacyDetails, imprint: I
   // 8. The visitor's device
   teile.push('<h2>Auf Ihrem Gerät</h2>');
   teile.push(p('Es gibt keine Cookies, kein Nutzerkonto, keine Werbung und keine Analysewerkzeuge. Schriftarten liefert der Server selbst aus. Im Speicher Ihres Browsers bleiben nur Ihre Einstellungen für Sprache und Darstellung sowie, wenn Sie einen Termin anlegen, der Link für Ihren Gast — auf Ihrem Gerät, nicht auf dem Server.'));
+  // Host sign-in for the tab (../host-session): only where a host list exists.
+  if (f.hostList) teile.push(p('Wer auf dieser Seite Gespräche führt, meldet sich zuerst mit der Wallet an und bleibt angemeldet, solange der Browser-Tab geöffnet ist. Dafür liegt im Sitzungsspeicher dieses Tabs ein vom Server signierter Nachweis, der keinen Namen enthält. Er verschwindet, wenn der Tab geschlossen wird, und gilt höchstens zwölf Stunden. Gäste betrifft das nicht.'));
 
   // 9. Rights
   teile.push('<h2>Ihre Rechte</h2>');

@@ -58,6 +58,10 @@ export interface Participant {
   sessionId: string;
   webhookToken: string;  // unguessable secret embedded in the EUDIPLO webhook URL
   verified: boolean;     // has presented their required attrs (true if nothing to present)
+  /** On an instance with a host list (./host-gate): this host has met the list — signed in with
+   *  the wallet, or came back with the tab's sign-in (./host-session). Only the host seat uses it.
+   *  It admits the person to arrange calls; it is NOT the identity the guest sees (`verified`). */
+  admitted?: boolean;
   confirmed: boolean;    // has accepted the pre-connect review
   givenName?: string;
   familyName?: string;
@@ -160,6 +164,9 @@ const rooms = new Map<string, Room>();
  *  verify again; only the seat carries over. */
 function resetIdentity(p: Participant): void {
   p.verified = false;
+  // A sign-in belongs to the person, not the seat: whoever reclaims it signs in again (or brings
+  // their own tab's sign-in, see ../host-session).
+  p.admitted = false;
   p.confirmed = false;
   p.channelBound = false;
   p.pendingBinding = undefined;

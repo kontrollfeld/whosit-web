@@ -55,6 +55,7 @@ import { recordAudit, setAuditForwarder } from './audit';
 import { initUsage, callStarted, participantLeft } from './usage';
 import { derivePseudonym, auditHash } from './pseudonym';
 import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit, enforceHostDisclosure } from './host-gate';
+import { mintHostSession, hostSessionAdmits } from './host-session';
 import { staffGateActive, verifyStaffToken } from './staff-token';
 import { rateLimit, rateLimitFromEnv, clientIp, limitKey } from './rate-limit';
 import { appPagePolicy } from './csp';
@@ -1465,6 +1466,31 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
       res.status(200).send('OK');
       return;
     }
+    // SIGN-IN, not yet the call. On a gated instance the host's first presentation only admits
+    // them (they met the list); it is not the identity their guest will see. So nothing of it is
+    // kept: no claims, no names, no `verified` — and none of the modules hear of it, because a
+    // module reacting to `onVerified` would take a sign-in for a checked call. The tab gets a
+    // token that spares the sign-in on the next page load (./host-session), and a fresh offer
+    // follows at once for the presentation that belongs to the call.
+    if (participant.role === 'caller' && hostGateActive() && !participant.admitted) {
+      const session = mintHostSession(participant.familyName ?? '', participant.givenName ?? '');
+      participant.admitted = true;
+      participant.verified = false;
+      participant.claims = undefined;
+      participant.givenName = undefined;
+      participant.familyName = undefined;
+      participant.channelBound = false;
+      console.log(`[host-gate] host signed in room=${auditHash('room', room.id)}`);
+      recordAudit({
+        event: 'host-admitted', status: 'success',
+        roomId: room.id, clientId: participant.clientId, role: participant.role, attrs,
+      });
+      send(participant.ws, { type: 'host-admitted', session });
+      broadcastStatus(room);
+      res.status(200).send('OK');
+      void reissueAuthOffer(participant, room, publicOriginFrom(req));
+      return;
+    }
     // Which format actually arrived? For the audit record — mdoc and SD-JWT VC differ
     // considerably in verifier maturity, so the trust path belongs in the evidence. Not
     // determinable → left empty.
@@ -1638,7 +1664,7 @@ function attrsFor(room: Room, p: Participant): SemanticAttr[] {
  */
 function hasAdmittedHost(room: Room): boolean {
   if (!hostGateActive()) return true;
-  return room.participants.some((p) => p.role === 'caller' && p.verified);
+  return room.participants.some((p) => p.role === 'caller' && p.admitted === true && p.verified);
 }
 
 /** Whether the review is open in this room — the one place it is decided (status and `confirm`). */
@@ -1719,6 +1745,8 @@ function broadcastStatus(room: Room): void {
       reviewOpen,
       self: {
         peerId: p.peerId, role: p.role, verified: p.verified, presented: presented(p), confirmed: p.confirmed,
+        // Signed in on a gated instance (./host-session); always true where there is no host list.
+        admitted: !hostGateActive() || p.admitted === true,
         channelBound: p.channelBound === true,
         name: showValues(p, p) ? fullName(p) : undefined, claims: showValues(p, p) ? p.claims : undefined,
         // What I shared in-call (labels only — I know my own values).
@@ -1935,7 +1963,7 @@ wss.on('connection', (ws, request) => {
         return;
       }
       const arrival = msg.arrival === 'creator' || msg.arrival === 'invited' ? msg.arrival : undefined;
-      await handleJoin(ws, String(msg.roomId || ''), String(msg.clientId || ''), msg.wantAuth === true, origin, msg.dtlsFingerprint, msg.inv, arrival, msg.modes, msg.protocol);
+      await handleJoin(ws, String(msg.roomId || ''), String(msg.clientId || ''), msg.wantAuth === true, origin, msg.dtlsFingerprint, msg.inv, arrival, msg.modes, msg.protocol, msg.hostSession);
       return;
     }
 
@@ -1946,8 +1974,9 @@ wss.on('connection', (ws, request) => {
       if (!hit || hit.participant.role !== 'caller') return;
       const { room, participant: host } = hit;
       if (room.participants.some((p) => p.role === 'callee')) return; // locked
-      // On a gated instance only a host who met the gate arranges the room (see hasAdmittedHost).
-      if (hostGateActive() && !host.verified) return;
+      // On a gated instance only a host who met the gate arranges the room (see hasAdmittedHost):
+      // signed in, by wallet or by the tab's sign-in. The identity for the call comes after.
+      if (hostGateActive() && !host.admitted) return;
       // Scheduled call: the arrangement is in the invitation the guest agreed to — not even
       // the host can shift it any more (see ./invite-token). The client therefore renders the
       // setup read-only (configPinned in the status).
@@ -2453,7 +2482,7 @@ function leaveRoom(room: Room, participant: Participant, closedAt = Date.now()):
   firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'left' }));
 }
 
-async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantAuth = false, origin = PUBLIC_URL, dtlsFingerprint?: unknown, inviteTok?: unknown, arrival?: 'creator' | 'invited', modes?: unknown, protocol?: unknown): Promise<void> {
+async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantAuth = false, origin = PUBLIC_URL, dtlsFingerprint?: unknown, inviteTok?: unknown, arrival?: 'creator' | 'invited', modes?: unknown, protocol?: unknown, hostSession?: unknown): Promise<void> {
   if (!roomId) {
     send(ws, { type: 'error', message: 'missing roomId' });
     return;
@@ -2654,6 +2683,13 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
   // just on the request, so that interface, wallet query and check all show the same thing.
   if (participant.role === 'caller') {
     room.disclosedAttrs = enforceHostDisclosure(room.disclosedAttrs) as SemanticAttr[];
+    // Signed in earlier in this tab (./host-session): admitted without another sign-in. Checked
+    // against the list as it stands now. A token that does not admit is simply ignored — the
+    // page then shows the sign-in, as without one.
+    if (hostGateActive() && !participant.admitted && hostSessionAdmits(hostSession)) {
+      participant.admitted = true;
+      console.log(`[host-gate] host admitted by the tab's sign-in room=${auditHash('room', roomId)}`);
+    }
   }
   // Without a verifier the room's defaults (family name both ways) cannot be met: nobody is
   // asked for anything, so every participant counts as verified-anonymous right below.

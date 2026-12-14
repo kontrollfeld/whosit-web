@@ -706,7 +706,13 @@
     "Beide haben zugestimmt ✓": "Both have agreed ✓",
     "Angaben vor Ort": "Details on site",
     "Abgeschlossen um {time} Uhr": "Completed at {time}",
-    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "This appointment was cancelled or moved. The link no longer works — if it was moved, a new invitation is on its way."
+    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "This appointment was cancelled or moved. The link no longer works — if it was moved, a new invitation is on its way.",
+    "Anmelden": "Sign in",
+    "Abmelden": "Sign out",
+    "Mit deiner EUDI-Wallet meldest du dich hier <strong>nur an</strong>: Nur freigeschaltete Personen können auf dieser Seite Gespräche führen. Für jedes Gespräch zeigst du deinem Gast danach noch einmal deinen Ausweis. Angemeldet bleibst du, solange dieser Tab geöffnet ist. Geprüft wird:": "With your EUDI wallet you <strong>only sign in</strong> here: only authorised people can hold calls on this site. For each call you then show your ID to your guest once more. You stay signed in as long as this tab is open. Checked:",
+    "Für dieses Gespräch ausweisen": "Identify yourself for this call",
+    "Du bist angemeldet. Für dieses Gespräch zeigst du deinem Gast diese Angaben aus deiner <strong>Wallet</strong>:": "You are signed in. For this call you show your guest these details from your <strong>wallet</strong>:",
+    "Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.": "Sign in with your EUDI wallet to hold calls."
   },
   "fr": {
     "Video-, Audio- oder Chat-Anruf, bei dem ihr sicher wisst, mit wem ihr sprecht. Beide Seiten können sich per <strong>EUDI-Wallet</strong> ausweisen — und sehen <strong>vor dem Verbinden</strong>, was geteilt wird.": "Un appel vidéo, audio ou chat où vous savez avec certitude à qui vous parlez. Chaque partie peut s'identifier avec son <strong>portefeuille EUDI</strong> — et voir <strong>avant la connexion</strong> ce qui sera partagé.",
@@ -1415,6 +1421,12 @@
     "Beide haben zugestimmt ✓": "Les deux ont accepté ✓",
     "Angaben vor Ort": "Informations sur place",
     "Abgeschlossen um {time} Uhr": "Terminée à {time}",
-    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "Ce rendez-vous a été annulé ou déplacé. Le lien n’est plus valable — en cas de déplacement, une nouvelle invitation vous parvient."
+    "Dieser Termin wurde abgesagt oder verschoben. Der Link gilt nicht mehr — bei einer Verschiebung kommt eine neue Einladung.": "Ce rendez-vous a été annulé ou déplacé. Le lien n’est plus valable — en cas de déplacement, une nouvelle invitation vous parvient.",
+    "Anmelden": "Se connecter",
+    "Abmelden": "Se déconnecter",
+    "Mit deiner EUDI-Wallet meldest du dich hier <strong>nur an</strong>: Nur freigeschaltete Personen können auf dieser Seite Gespräche führen. Für jedes Gespräch zeigst du deinem Gast danach noch einmal deinen Ausweis. Angemeldet bleibst du, solange dieser Tab geöffnet ist. Geprüft wird:": "Avec votre portefeuille EUDI, vous vous <strong>connectez seulement</strong> ici : seules les personnes autorisées peuvent mener des appels sur ce site. Pour chaque appel, vous présentez ensuite à nouveau votre pièce d’identité à votre invité. Vous restez connecté tant que cet onglet est ouvert. Vérifié :",
+    "Für dieses Gespräch ausweisen": "S’identifier pour cet appel",
+    "Du bist angemeldet. Für dieses Gespräch zeigst du deinem Gast diese Angaben aus deiner <strong>Wallet</strong>:": "Vous êtes connecté. Pour cet appel, vous montrez à votre invité ces informations de votre <strong>portefeuille</strong> :",
+    "Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.": "Connectez-vous avec votre portefeuille EUDI pour mener des appels."
   }
 }

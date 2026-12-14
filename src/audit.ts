@@ -43,7 +43,10 @@ export type AuditEventType =
   /** A tenant instance's host gate refused someone (see ../host-gate).
    *  Deliberately its own event type, recorded without a name: a refusal must not become the
    *  one place where PID values suddenly appear in the log. */
-  | 'host-denied';
+  | 'host-denied'
+  /** A host met the host gate at sign-in (see ../host-session). Like `host-denied`, without a
+   *  name. The identity shown in a call is recorded separately, as `verified`. */
+  | 'host-admitted';
 
 export type AuditStatus = 'success' | 'failure' | 'rejected' | 'narrowed' | 'pending' | 'refused';
 

@@ -2430,3 +2430,10 @@ html.ai-reveal body > :not(.app-intro) { animation: ai-app-in 0.8s cubic-bezier(
 .aktion-fenster iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
 .aktion-gruppe { margin: 4px 4px 2px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
 @media (min-width: 900px) { body.aktion-offen main { margin-right: min(560px, 100vw); } }
+
+/* Host sign-in on an instance with a host list: a sign-in page, not a call that is waiting for its
+   participants — no participant chips, no progress steps until the host is signed in. */
+body.host-signing-in #identities,
+body.host-signing-in #stepper { display: none !important; }
+/* Not on [hidden]: a display rule on the class would otherwise show it when it should be hidden. */
+.host-signout:not([hidden]) { display: block; margin: 0 0 0.5rem auto; font-size: 0.9rem; padding: 0.35rem 0.8rem; }

@@ -70,6 +70,13 @@ let actionsOffered = false; // /capabilities `actions`: a module offers actions 
 let verifierOff = false;
 /** A tenant instance with a host gate: setup is preceded by a sign-in. */
 let hostLoginRequired = false;
+// The host's sign-in for this tab, on an instance with a host list (src/host-session.ts): kept in
+// sessionStorage — gone when the tab closes, never a cookie. Storage that refuses (private mode,
+// blocked site data) only means signing in again on the next page load.
+const HOST_SESSION_KEY = 'whosit-host-session';
+function hostSessionGet() { try { return sessionStorage.getItem(HOST_SESSION_KEY) || undefined; } catch { return undefined; } }
+function hostSessionSet(v) { try { if (typeof v === 'string' && v) sessionStorage.setItem(HOST_SESSION_KEY, v); } catch { /* sign in again next time */ } }
+function hostSessionClear() { try { sessionStorage.removeItem(HOST_SESSION_KEY); } catch { /* nothing kept */ } }
 /**
  * Who the wallet will name as asking, when the page carries someone else's name (see
  * src/relying-party.ts). Default: disclose nothing — an unbranded instance has nothing to
@@ -241,6 +248,13 @@ const authLink = $('auth-link');
 const selfChip = $('self-chip');
 const selfLabel = $('self-label');
 const peerChipsEl = $('peer-chips');
+// Sign out of the host sign-in (instance with a host list only): forget the tab's sign-in and start
+// over on a fresh page — the room arranged so far goes with it.
+const hostSignOut = $('host-signout');
+if (hostSignOut) hostSignOut.addEventListener('click', () => {
+  hostSessionClear();
+  location.assign(location.pathname);
+});
 const startBar = $('start-bar');
 const startBtn = $('start-btn');
 const startHint = $('start-hint');
@@ -1546,7 +1560,7 @@ function roomArrival() {
 }
 async function sendJoin() {
   await ensureLocalCertificate();
-  wsSend({ type: 'join', roomId, clientId, wantAuth: soloMode, dtlsFingerprint: localFingerprint || undefined, inv: inviteToken || undefined, arrival: roomArrival(), modes: PAGE_MODES, protocol: PAGE_PROTOCOL });
+  wsSend({ type: 'join', roomId, clientId, wantAuth: soloMode, dtlsFingerprint: localFingerprint || undefined, inv: inviteToken || undefined, arrival: roomArrival(), modes: PAGE_MODES, protocol: PAGE_PROTOCOL, hostSession: hostSessionGet() });
 }
 
 /** The seat went to another tab or window: end here, and never reconnect from this one. */
@@ -1635,7 +1649,17 @@ function handle(msg) {
     // Sign-in refused: this person is not on the instance's allowlist. Deliberately an ending
     // rather than an error inside a running flow — the server has removed the participant from
     // the room, so there would be no "try again" to offer.
+    // Signed in (instance with a host list): remembered for this tab, so a page load does not ask
+    // again. The status that follows shows the call set-up and the presentation for the call.
+    case 'host-admitted':
+      hostSessionSet(msg.session);
+      // The wallet step was the sign-in: close it as done. The presentation for the call comes
+      // with the next `auth`, on its own card.
+      if (walletModalCtx === 'auth') walletModalSucceeded('auth');
+      haptic('success');
+      break;
     case 'host-denied':
+      hostSessionClear();
       ended = true;
       teardownCall();
       showEnded('Diese Kennung ist hier nicht freigeschaltet. Nur berechtigte Personen können auf dieser Seite einen Anruf führen — wende dich an die zuständige Stelle, wenn das ein Irrtum ist.');
@@ -1935,8 +1959,16 @@ function renderAuthCard(role, attrs, opts) {
   // may host — not the choice of WHAT you share. The label has to say so, otherwise people look
   // for a selection that does not exist.
   if (opts && opts.login) {
-    authTitle.textContent = t('Anmelden mit deiner EUDI-Wallet');
-    authHint.innerHTML = t('Nur freigeschaltete Personen können hier einen Anruf führen. Weise dich aus — diese Angaben werden geprüft:');
+    authTitle.textContent = t('Anmelden');
+    authHint.innerHTML = t('Mit deiner EUDI-Wallet meldest du dich hier <strong>nur an</strong>: Nur freigeschaltete Personen können auf dieser Seite Gespräche führen. Für jedes Gespräch zeigst du deinem Gast danach noch einmal deinen Ausweis. Angemeldet bleibst du, solange dieser Tab geöffnet ist. Geprüft wird:');
+    renderConsent(attrs);
+    return;
+  }
+  // Signed in already (instance with a host list): what follows is the presentation for THIS call,
+  // the one the guest sees — not a second sign-in. The title says so.
+  if (role === 'caller' && hostLoginRequired) {
+    authTitle.textContent = t('Für dieses Gespräch ausweisen');
+    authHint.innerHTML = t('Du bist angemeldet. Für dieses Gespräch zeigst du deinem Gast diese Angaben aus deiner <strong>Wallet</strong>:');
     renderConsent(attrs);
     return;
   }
@@ -2428,7 +2460,11 @@ function renderStatus(msg) {
   // does not exist — and anyone choosing "anonymous" is refused without learning why.
   //
   // Guests are never affected: they arrive via an invitation link and are `callee`.
-  if (hostLoginRequired && isHost() && !msg.self.verified) {
+  // `admitted` is the sign-in; a server without the field (older build) still means `verified`.
+  const signedIn = msg.self.admitted !== undefined ? msg.self.admitted === true : msg.self.verified;
+  document.body.classList.toggle('host-signing-in', hostLoginRequired && isHost() && !signedIn);
+  if (hostSignOut) hostSignOut.hidden = !(hostLoginRequired && isHost() && signedIn && msg.self.admitted !== undefined);
+  if (hostLoginRequired && isHost() && !signedIn) {
     setupBox.hidden = true;
     shareBox.hidden = true;
     reviewBox.hidden = true;
@@ -2436,7 +2472,7 @@ function renderStatus(msg) {
     renderAuthCard('caller', msg.disclosedAttrs, { login: true });
     authBox.hidden = false;
     setActiveCard(authBox);
-    setStatus('Melde dich mit deiner EUDI-Wallet an, um einen Anruf zu führen.');
+    setStatus('Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.');
     return;
   }
 
