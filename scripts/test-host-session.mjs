@@ -30,13 +30,15 @@ write([{ familyName: 'Mustermann', givenName: 'Erika' }, { familyName: 'Schmidt'
 process.env.EUDI_HOST_FILE = file;
 delete process.env.EUDI_HOST_ALLOWLIST;
 
-const { mintHostSession, hostSessionAdmits, HOST_SESSION_TTL_S } = await import('../src/host-session.ts');
+const { mintHostSession, hostSessionAdmits, hostSessionEntry, HOST_SESSION_TTL_S } = await import('../src/host-session.ts');
 
 try {
   console.log('\nA token for a listed person');
   const tok = mintHostSession('Mustermann', 'Erika');
   check('admits its holder', hostSessionAdmits(tok));
   check('the same person written differently is the same person', hostSessionAdmits(mintHostSession('MUSTERMANN', ' erika ')));
+  check('how and when, signed: a wallet sign-in by default', hostSessionEntry(tok)?.via === 'wallet' && Math.abs(hostSessionEntry(tok).signedInAt - Date.now()) < 5000, JSON.stringify(hostSessionEntry(tok)));
+  check('…or a module\'s, as it was minted', hostSessionEntry(mintHostSession('Mustermann', 'Erika', Date.now(), 'module:passkey'))?.via === 'module:passkey');
   check('the name is not in the token', !/mustermann|erika/i.test(Buffer.from(tok.split('.')[0], 'base64url').toString('utf8')));
 
   console.log('\nWhat does not admit');

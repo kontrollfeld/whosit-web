@@ -400,11 +400,16 @@ export interface CallIdentity {
 export interface HostPort {
   /** Whether this instance has a host list at all. Without one there is nothing to sign in to. */
   active(): boolean;
-  /** The list entry a tab's host session (the token in its sessionStorage) admits, or null. */
-  whoIs(sessionToken: unknown): { familyName: string; givenName: string } | null;
   /**
-   * Admit this person: a fresh host session for the tab, exactly as a wallet sign-in gives —
-   * or null when the person is not on the list (any more). `via` names the method for the log.
+   * The list entry a tab's host session (the token in its sessionStorage) admits, or null — with
+   * HOW and WHEN it signed in: `via` is `wallet` or `module:<id>`, `signedInAt` epoch ms. A module
+   * that lets a host set up a new way in (a passkey) asks for a fresh `wallet` sign-in.
+   */
+  whoIs(sessionToken: unknown): { familyName: string; givenName: string; via: string; signedInAt: number } | null;
+  /**
+   * Admit this person: a fresh host session for the tab, as a wallet sign-in gives (marked
+   * `module:<id>`) — or null when the person is not on the list (any more), and for a module that
+   * does not offer a sign-in (`hostSignIn`) or whose feature is off. Written to the audit trail.
    */
   admit(familyName: string, givenName: string, via: string): string | null;
 }
@@ -430,6 +435,9 @@ export interface ModuleContext {
   invites?: InvitePort;
   /** The host sign-in (HostPort). Optional: cores before 2026-12-15 do not have it. */
   hosts?: HostPort;
+  /** The key the core counts a client under for its rate limits (the address the proxy saw, an
+   *  IPv6 /64) — for a module's own limits. Optional: cores before 2026-12-15 do not have it. */
+  clientKey?(req: import('http').IncomingMessage): string;
   /** Origins that may frame this instance's pages besides itself — the native app's bundle
    *  origin(s), whose call screen opens an action's page in a panel. For `frame-ancestors`. */
   frameOrigins: string[];

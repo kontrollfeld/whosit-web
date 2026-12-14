@@ -902,13 +902,25 @@ function moduleContext(id: string): ModuleContext {
     frameOrigins: [...APP_ORIGINS],
     hosts: {
       active: hostGateActive,
-      whoIs: (t) => { const e = hostSessionEntry(t); return e ? { familyName: e.family, givenName: e.given } : null; },
+      whoIs: (t) => { const e = hostSessionEntry(t); return e ? { familyName: e.family, givenName: e.given, via: e.via, signedInAt: e.signedInAt } : null; },
       admit: (familyName, givenName, via) => {
+        // Only a module that offers a sign-in, and only while its feature is on: any other module
+        // has no business making hosts, whatever it is asked to do.
+        const mod = (ext.modules ?? []).find((m) => m.id === id);
+        const on = enabledFeatures();
+        if (!mod?.hostSignIn || !mod.features.some((f) => on.has(f.id))) {
+          console.warn(`[host-gate] module ${id} tried to admit a host without offering a sign-in — refused`);
+          return null;
+        }
         if (!hostGateActive() || !mayHost(familyName, givenName)) return null;
-        console.log(`[host-gate] host signed in via ${String(via).replace(/[^\w -]/g, '').slice(0, 30)} (module ${id})`);
-        return mintHostSession(familyName, givenName);
+        const how = String(via).replace(/[^\w -]/g, '').slice(0, 30);
+        console.log(`[host-gate] host signed in via ${how} (module ${id})`);
+        // Not in a room yet: the audit entry stands for "the host sign-in", per module.
+        recordAudit({ event: 'host-admitted', status: 'success', roomId: `host-sign-in:${id}`, role: 'caller', attrs: [] });
+        return mintHostSession(familyName, givenName, Date.now(), `module:${id}`);
       },
     },
+    clientKey: (req) => limitKey(clientIp(req as express.Request)),
     invites: {
       available: () => enabledFeatures().has('planned-invites'),
       issue: (q) => {

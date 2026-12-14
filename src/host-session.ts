@@ -53,11 +53,17 @@ function personDigest(normalizedFamily: string, normalizedGiven: string): string
   return mac('person', `${normalizedFamily}\0${normalizedGiven}`);
 }
 
-/** A token for the host who has just met the list. Names as presented; normalised here. */
-export function mintHostSession(familyName: string, givenName: string, now = Date.now()): string {
+/**
+ * A token for the host who has just met the list. Names as presented; normalised here. `via` says
+ * how they signed in — `wallet`, or `module:<id>` for a module's way (a passkey) — and travels in
+ * the signed payload with the time, so a module can tell a fresh wallet sign-in from anything else.
+ */
+export function mintHostSession(familyName: string, givenName: string, now = Date.now(), via = 'wallet'): string {
   const payload = Buffer.from(JSON.stringify({
     v: 1,
+    iat: Math.floor(now / 1000),
     exp: Math.floor(now / 1000) + HOST_SESSION_TTL_S,
+    m: via,
     n: personDigest(normalizeHostName(familyName), normalizeHostName(givenName)),
   })).toString('base64url');
   return `${payload}.${mac('session', payload)}`;
@@ -67,19 +73,24 @@ export function mintHostSession(familyName: string, givenName: string, now = Dat
  * The list entry this token admits right now, or null — for anything malformed, forged, expired,
  * or naming a person no longer on the list, and always without a host list.
  */
-export function hostSessionEntry(token: unknown, now = Date.now()): { family: string; given: string } | null {
+export function hostSessionEntry(token: unknown, now = Date.now()): { family: string; given: string; via: string; signedInAt: number } | null {
   if (!hostGateActive()) return null;
   if (typeof token !== 'string' || !token || token.length > MAX_TOKEN) return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, signature] = parts;
   if (!payload || !signature || !sameText(signature, mac('session', payload))) return null;
-  let body: { v?: unknown; exp?: unknown; n?: unknown };
+  let body: { v?: unknown; exp?: unknown; n?: unknown; m?: unknown; iat?: unknown };
   try { body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
   if (body?.v !== 1 || typeof body.exp !== 'number' || typeof body.n !== 'string') return null;
   if (body.exp * 1000 <= now) return null;
   const person = body.n;
-  return currentHostEntries().find((e) => sameText(personDigest(e.family, e.given), person)) ?? null;
+  const e = currentHostEntries().find((x) => sameText(personDigest(x.family, x.given), person));
+  if (!e) return null;
+  // Tokens without `m`/`iat` were all made by a wallet sign-in (before modules could sign in).
+  const via = typeof body.m === 'string' ? body.m : 'wallet';
+  const iat = typeof body.iat === 'number' ? body.iat : body.exp - HOST_SESSION_TTL_S;
+  return { family: e.family, given: e.given, via, signedInAt: iat * 1000 };
 }
 
 /**

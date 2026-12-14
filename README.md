@@ -1039,10 +1039,14 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   passkey, say. Its `{ label, path, manageLabel }` appears in `/capabilities` (`hostSignIn`, only
   with a host list and while its feature is on); the sign-in card links it, and once signed in
   `manageLabel` sits beside "Abmelden", each with `?zurueck=<path and query>`. `ctx.hosts.whoIs(token)`
-  names the list entry a tab's host session admits; `ctx.hosts.admit(family, given, via)` returns a
-  fresh host session for a person on the list NOW, null otherwise — the same token a wallet
-  sign-in gives, kept in the tab's `sessionStorage` (`whosit-host-session`). The wallet stays the
-  only way onto the list; a name taken off it stops working at once. Tested in `test:host-port`.
+  names the list entry a tab's host session admits, and how and when it signed in (`via`: `wallet`
+  or `module:<id>`, `signedInAt` — both in the signed token); `ctx.hosts.admit(family, given, via)`
+  returns a fresh host session for a person on the list NOW, null otherwise — the core's own token,
+  marked `module:<id>`, kept in the tab's `sessionStorage` (`whosit-host-session`), written to the
+  audit trail (`host-admitted`). Only a module that declares `hostSignIn`, while its feature is on,
+  may admit. `ctx.clientKey(req)` is the key the core's own rate limits count a client under. The
+  wallet stays the only way onto the list; a name taken off it stops working at once. Tested in
+  `test:host-port` and `test:hostsession`.
 - **Further credentials** (`credentialCatalog` in what `register()` returns, since 2026-11-02):
   requesting a driving licence or a membership in a call is no longer the core's — the
   `in-call-credentials` capability is declared by the module that brings the catalog
