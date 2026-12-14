@@ -1026,7 +1026,9 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   receive — what the choice needs AND the guest presented in this call — and agrees; the module's
   page opens in a panel over the call (a sheet on the right, full screen on a phone; audio and
   video keep running) with `?ruf=<token>`. `ctx.calls.redeem(token)` hands the module that
-  identity once, only after the guest agreed and only while they are still in the call;
+  identity once, only after the guest agreed and only while they are still in the call — with the
+  call's `room` (since 2026-12-15), the id the `plugins` hooks get, so that what the action starts
+  can follow the call to its end (keep it in memory or as a digest: it addresses the room);
   `ctx.calls.done(token, { summary })` tells the host ("Erledigt: … — Eingang 42"). Declining,
   withdrawing and leaving end it and tell the other side; an open action ends after 30 minutes.
   The guest's consent is the core's own dialog, which names the data before the module sees any.

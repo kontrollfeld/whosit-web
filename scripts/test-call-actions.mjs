@@ -39,14 +39,17 @@ writeFileSync(join(modDir, 'package.json'), JSON.stringify({
   whosit: { id: 'demo-aktion', coreApi: '^1', features: [{ id: 'demo-aktion', title: 'Demo' }], clientAliases: ['demo'] },
 }));
 writeFileSync(join(modDir, 'index.js'), `
+const raeume = new Set();
 module.exports.register = () => ({
+  // The call's lifecycle, as a module sees it: to check that redeem names the same room.
+  plugins: [{ name: 'demo-aktion', onReady: (c) => { raeume.add(c.roomId); } }],
   actions: [{
     id: 'senden', label: 'Formular senden',
     choices: () => [{ id: 'f1', label: 'Selbstauskunft', attrs: ['given_name', 'birth_date'] }, { id: 'f2', label: 'Ohne Ausweis', attrs: [] }],
     path: (id) => '/demo/f/' + id,
   }],
   routes(r, ctx) {
-    r.get('/einloesen', (req, res) => res.json({ id: ctx.calls.redeem(String(req.query.ruf || '')) }));
+    r.get('/einloesen', (req, res) => { const id = ctx.calls.redeem(String(req.query.ruf || '')); res.json({ id, gleicherRaum: !!id && raeume.has(id.room) }); });
     r.get('/fertig', (req, res) => res.json({ ok: ctx.calls.done(String(req.query.ruf || ''), { summary: 'Eingang 42' }) }));
     r.get('/rahmen', (req, res) => res.json({ frameOrigins: ctx.frameOrigins }));
   },
@@ -182,8 +185,10 @@ try {
 
   console.log('\nThe module gets the identity once');
   check('a made-up token: nothing', (await get('/demo/einloesen?ruf=falsch')).id === null);
-  const id = (await get(`/demo/einloesen?ruf=${ruf}`)).id;
+  const eingeloest = await get(`/demo/einloesen?ruf=${ruf}`);
+  const id = eingeloest.id;
   check('the first name from the call — and nothing else', id && JSON.stringify(id.claims) === '{"given_name":"Gustav"}' && id.action === 'senden' && id.choice === 'f1', JSON.stringify(id));
+  check('…and the call\'s room, the same one the module\'s onReady hook saw', typeof id?.room === 'string' && eingeloest.gleicherRaum === true, JSON.stringify(eingeloest));
   check('only once', (await get(`/demo/einloesen?ruf=${ruf}`)).id === null);
   check('done', (await get(`/demo/fertig?ruf=${ruf}`)).ok === true);
   const fertig = await host.wait('action-done');

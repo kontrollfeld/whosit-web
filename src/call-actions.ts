@@ -103,7 +103,7 @@ export function redeem(token: string, module: string, stillHere: (r: ActionRun) 
   const all = r.guest.claims ?? {};
   const claims: Record<string, unknown> = {};
   for (const a of r.attrs) if (a in all && all[a] !== null && all[a] !== undefined) claims[a] = all[a];
-  return { claims, attrs: [...r.attrs], at: new Date().toISOString(), action: r.action, choice: r.choice };
+  return { claims, attrs: [...r.attrs], at: new Date().toISOString(), action: r.action, choice: r.choice, room: r.room.id };
 }
 
 /** CallPort.done: returns the run so the caller can tell host and guest; null when unknown. */

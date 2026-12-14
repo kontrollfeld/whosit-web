@@ -382,6 +382,13 @@ export interface CallIdentity {
   at: string;
   action: string;
   choice: string;
+  /**
+   * The call's room id — the same `roomId` the SignalingPlugin hooks get — so that what the
+   * action starts can follow the call (`onHangup`). Whoever holds it can address the room: keep
+   * it in memory or store a digest, never in a page, a log line or a record shown to anyone.
+   * Optional: cores before 2026-12-15 do not send it.
+   */
+  room?: string;
 }
 
 /** What a module's routes get from the core. */
