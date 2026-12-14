@@ -150,10 +150,14 @@ export function createDocShare(ctx) {
     };
     if (channel.readyState === 'open') channel.onopen();
   }
-  /** app.js hands over an incoming channel labelled 'qes'. */
-  function adoptChannel(_peerId, channel) {
+  /**
+   * app.js hands over an incoming channel labelled 'qes', with whatever arrived on it while this
+   * module was still loading (`early`, in order) — typically the other side's first offer.
+   */
+  function adoptChannel(_peerId, channel, early = []) {
     if (!dc || dc.readyState !== 'open') dc = channel;
     wire(channel);
+    for (const data of early) onData(data);
   }
   function ensureChannel() {
     if (dc && dc.readyState === 'open') return Promise.resolve(dc);

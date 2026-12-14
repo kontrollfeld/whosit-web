@@ -5546,7 +5546,14 @@ function qes() {
 // Incoming 'qes' channel (routed by label in getPeer) — loads the module on demand.
 function qesAdoptChannel(peerId, channel) {
   if (!capOn('qes-in-call')) { try { channel.close(); } catch {} return; }
-  qes().then((q) => q.adoptChannel(peerId, channel)).catch(() => {});
+  // The module loads on demand, and the other side sends its offer the moment the channel is
+  // open — often before the import has finished (always after an update, when the module is not
+  // cached yet). Without a listener the offer was dropped and the document never appeared here.
+  // Hold what arrives meanwhile and hand it over with the channel.
+  const early = [];
+  channel.binaryType = 'arraybuffer';
+  channel.onmessage = (e) => early.push(e.data);
+  qes().then((q) => q.adoptChannel(peerId, channel, early)).catch(() => {});
 }
 function updateDocBtn() {
   docBtn.hidden = !(capOn('qes-in-call') && callStarted && !ended && peers.size === 1);
