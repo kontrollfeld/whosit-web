@@ -55,7 +55,7 @@ import { recordAudit, setAuditForwarder } from './audit';
 import { initUsage, callStarted, participantLeft } from './usage';
 import { derivePseudonym, auditHash } from './pseudonym';
 import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit } from './host-gate';
-import { mintHostSession, hostSessionAdmits } from './host-session';
+import { mintHostSession, hostSessionAdmits, hostSessionEntry } from './host-session';
 import { staffGateActive, verifyStaffToken } from './staff-token';
 import { rateLimit, rateLimitFromEnv, clientIp, limitKey } from './rate-limit';
 import { appPagePolicy } from './csp';
@@ -900,6 +900,15 @@ function moduleContext(id: string): ModuleContext {
       },
     },
     frameOrigins: [...APP_ORIGINS],
+    hosts: {
+      active: hostGateActive,
+      whoIs: (t) => { const e = hostSessionEntry(t); return e ? { familyName: e.family, givenName: e.given } : null; },
+      admit: (familyName, givenName, via) => {
+        if (!hostGateActive() || !mayHost(familyName, givenName)) return null;
+        console.log(`[host-gate] host signed in via ${String(via).replace(/[^\w -]/g, '').slice(0, 30)} (module ${id})`);
+        return mintHostSession(familyName, givenName);
+      },
+    },
     invites: {
       available: () => enabledFeatures().has('planned-invites'),
       issue: (q) => {
@@ -936,6 +945,10 @@ function callActions(): Array<{ mod: NonNullable<Extensions['modules']>[number];
   const on = enabledFeatures();
   return (ext.modules ?? []).filter((m) => m.actions?.length && m.features.some((f) => on.has(f.id)))
     .flatMap((m) => m.actions!.map((action) => ({ mod: m, action })));
+}
+function hostSignInLinks(): import('./core/ports').HostSignInLink[] {
+  const on = enabledFeatures();
+  return (ext.modules ?? []).filter((m) => m.hostSignIn && m.features.some((f) => on.has(f.id))).map((m) => m.hostSignIn!);
 }
 /** A participant left: their open actions end, and the other side is told. */
 function endRunsOf(p: Participant): void {
@@ -1152,6 +1165,9 @@ app.get('/capabilities', publicCors, (_req, res) => {
     // share" choice that does not exist — the attributes are enforced, and anyone unticking
     // them is refused without learning why.
     hostLogin: hostGateActive(),
+    // Further ways to sign in as host that modules offer (ports `HostSignInLink`) — only with a
+    // host list, and only while the module's feature is on.
+    hostSignIn: hostGateActive() ? hostSignInLinks() : [],
     // Who the wallet will name as asking, when that is not who the page appears to be (see
     // ./relying-party). The client states it above the QR code. Always present, so a client
     // never has to guess from the absence of a field whether disclosure applies.

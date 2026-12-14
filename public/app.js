@@ -70,6 +70,8 @@ let actionsOffered = false; // /capabilities `actions`: a module offers actions 
 let verifierOff = false;
 /** A tenant instance with a host gate: setup is preceded by a sign-in. */
 let hostLoginRequired = false;
+/** Further ways to sign in as host that modules offer (capabilities `hostSignIn`). */
+let hostSignInLinks = [];
 // The host's sign-in for this tab, on an instance with a host list (src/host-session.ts): kept in
 // sessionStorage — gone when the tab closes, never a cookie. Storage that refuses (private mode,
 // blocked site data) only means signing in again on the next page load.
@@ -127,6 +129,7 @@ async function refreshCaps() {
       if (j.policy && typeof j.policy === 'object') wrpPolicy = j.policy;
       operatorUi = j.ui && typeof j.ui === 'object' ? j.ui : null;
       hostLoginRequired = j.hostLogin === true;
+      hostSignInLinks = Array.isArray(j.hostSignIn) ? j.hostSignIn.filter((x) => x && typeof x.label === 'string' && typeof x.path === 'string' && x.path.startsWith('/') && !x.path.startsWith('//')) : [];
       verifierOff = j.verifier === 'none';
       if (j.relyingParty && typeof j.relyingParty === 'object') rpDisclosure = j.relyingParty;
       actionsOffered = j.actions === true;
@@ -248,6 +251,28 @@ const authLink = $('auth-link');
 const selfChip = $('self-chip');
 const selfLabel = $('self-label');
 const peerChipsEl = $('peer-chips');
+/**
+ * A module's other ways to sign in as host (e.g. a passkey): on the sign-in card while signed
+ * out, and beside "Abmelden" (as its manage link) while signed in. The module's page gets the
+ * way back in `zurueck` — this page's path and query, never another origin.
+ */
+function renderHostSignInLinks(host, signedIn) {
+  const alt = $('host-signin-alt');
+  const manage = $('host-signin-manage');
+  const konto = $('host-konto');
+  const back = encodeURIComponent(location.pathname + location.search);
+  const link = (x, text) => { const a = document.createElement('a'); a.href = `${x.path}?zurueck=${back}`; a.textContent = t(text); return a; };
+  if (alt) {
+    alt.textContent = '';
+    if (host && !signedIn) for (const x of hostSignInLinks) alt.append(link(x, x.label));
+    alt.hidden = !alt.childElementCount;
+  }
+  if (manage) {
+    manage.textContent = '';
+    if (host && signedIn) for (const x of hostSignInLinks) if (x.manageLabel) manage.append(link(x, x.manageLabel));
+  }
+  if (konto) konto.hidden = !(host && signedIn);
+}
 // Sign out of the host sign-in (instance with a host list only): forget the tab's sign-in and start
 // over on a fresh page — the room arranged so far goes with it.
 const hostSignOut = $('host-signout');
@@ -2464,6 +2489,7 @@ function renderStatus(msg) {
   const signedIn = msg.self.admitted !== undefined ? msg.self.admitted === true : msg.self.verified;
   document.body.classList.toggle('host-signing-in', hostLoginRequired && isHost() && !signedIn);
   if (hostSignOut) hostSignOut.hidden = !(hostLoginRequired && isHost() && signedIn && msg.self.admitted !== undefined);
+  renderHostSignInLinks(hostLoginRequired && isHost(), signedIn && msg.self.admitted !== undefined);
   if (hostLoginRequired && isHost() && !signedIn) {
     setupBox.hidden = true;
     shareBox.hidden = true;

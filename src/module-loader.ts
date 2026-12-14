@@ -233,15 +233,34 @@ export async function loadExtensions(): Promise<Extensions> {
     merged.enabledFeatures.push(...declared);
 
     const loaded: LoadedModule = { ...m, spec: r.spec, clientAssetsDir: ext?.clientAssetsDir, routes: typeof ext?.routes === 'function' ? ext.routes : undefined,
-      actions: Array.isArray(ext?.actions) ? ext.actions.filter((a) => a && typeof a.id === 'string' && typeof a.choices === 'function' && typeof a.path === 'function') : undefined };
+      actions: Array.isArray(ext?.actions) ? ext.actions.filter((a) => a && typeof a.id === 'string' && typeof a.choices === 'function' && typeof a.path === 'function') : undefined,
+      hostSignIn: hostSignInLink(m.id, ext?.hostSignIn) };
     merged.modules!.push(loaded);
     console.log(`[modules] loaded ${m.id}@${m.version} from "${r.spec}" — features: [${declared.join(', ') || 'none'}]`
       + (loaded.clientAssetsDir ? `, browser files under /modules/${m.id}/${m.clientAliases.map((a) => ` and /${a}/`).join('')}` : '')
       + (loaded.routes ? ', with routes' : '')
-      + (loaded.actions?.length ? `, actions [${loaded.actions.map((a) => a.id).join(', ')}]` : ''));
+      + (loaded.actions?.length ? `, actions [${loaded.actions.map((a) => a.id).join(', ')}]` : '')
+      + (loaded.hostSignIn ? `, host sign-in "${loaded.hostSignIn.label}"` : ''));
   }
 
   if (problems.length) configurationError(problems);
   merged.verificationSink = fanOut(sinks);
   return merged;
+}
+
+/**
+ * A module's host sign-in link, checked: a short label and a path on this instance — the core
+ * links it from its own page, so it must not lead elsewhere. Anything else is dropped with a warning.
+ */
+function hostSignInLink(id: string, raw: unknown): import('./core/ports').HostSignInLink | undefined {
+  if (raw === undefined) return undefined;
+  const r = raw as { label?: unknown; path?: unknown; manageLabel?: unknown };
+  const label = typeof r?.label === 'string' ? r.label.trim() : '';
+  const manage = typeof r?.manageLabel === 'string' ? r.manageLabel.trim() : '';
+  const p = typeof r?.path === 'string' ? r.path : '';
+  if (!label || label.length > 40 || manage.length > 40 || !/^\/[A-Za-z0-9._~\/-]*$/.test(p) || p.startsWith('//') || p.includes('..')) {
+    console.warn(`[modules] "${id}": hostSignIn ignored (a label of at most 40 characters and a path on this instance expected)`);
+    return undefined;
+  }
+  return { label, path: p, ...(manage ? { manageLabel: manage } : {}) };
 }

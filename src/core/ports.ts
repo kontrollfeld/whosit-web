@@ -391,6 +391,29 @@ export interface CallIdentity {
   room?: string;
 }
 
+/**
+ * The host sign-in (an instance with a host list, ../host-gate and ../host-session) for a module
+ * that offers another way to sign in — a passkey, say. The wallet stays the only way ONTO the
+ * list: a module can only tell who a signed-in tab is, and admit a person who is on the list NOW.
+ * Names are normalised as the list keeps them (lower case, single spaces).
+ */
+export interface HostPort {
+  /** Whether this instance has a host list at all. Without one there is nothing to sign in to. */
+  active(): boolean;
+  /** The list entry a tab's host session (the token in its sessionStorage) admits, or null. */
+  whoIs(sessionToken: unknown): { familyName: string; givenName: string } | null;
+  /**
+   * Admit this person: a fresh host session for the tab, exactly as a wallet sign-in gives —
+   * or null when the person is not on the list (any more). `via` names the method for the log.
+   */
+  admit(familyName: string, givenName: string, via: string): string | null;
+}
+
+/** A further way to sign in as host, linked from the core's sign-in card (`label`, e.g.
+ *  "Mit Passkey anmelden") and, once signed in, next to "Abmelden" (`manageLabel`). The core adds
+ *  `?zurueck=<the page's path and query>` so the module can send the tab back. */
+export interface HostSignInLink { label: string; path: string; manageLabel?: string; }
+
 /** What a module's routes get from the core. */
 export interface ModuleContext {
   presentations: PresentationPort;
@@ -405,6 +428,8 @@ export interface ModuleContext {
   calls: CallPort;
   /** Scheduled calls (InvitePort). Optional: cores before 2026-12-08 do not have it. */
   invites?: InvitePort;
+  /** The host sign-in (HostPort). Optional: cores before 2026-12-15 do not have it. */
+  hosts?: HostPort;
   /** Origins that may frame this instance's pages besides itself — the native app's bundle
    *  origin(s), whose call screen opens an action's page in a panel. For `frame-ancestors`. */
   frameOrigins: string[];
@@ -438,6 +463,8 @@ export interface Extensions {
   routes?: ModuleRoutes;
   /** Actions in a call (see ModuleAction). Optional. */
   actions?: ModuleAction[];
+  /** A further way to sign in as host (see HostSignInLink, HostPort). Optional. */
+  hostSignIn?: HostSignInLink;
   /** The catalog of further credentials a host may request (../credential-catalog) — only a
    *  module provides one (@whosit/nachweise); entries are validated on every read. */
   credentialCatalog?: () => unknown[];

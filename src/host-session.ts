@@ -64,21 +64,29 @@ export function mintHostSession(familyName: string, givenName: string, now = Dat
 }
 
 /**
+ * The list entry this token admits right now, or null — for anything malformed, forged, expired,
+ * or naming a person no longer on the list, and always without a host list.
+ */
+export function hostSessionEntry(token: unknown, now = Date.now()): { family: string; given: string } | null {
+  if (!hostGateActive()) return null;
+  if (typeof token !== 'string' || !token || token.length > MAX_TOKEN) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, signature] = parts;
+  if (!payload || !signature || !sameText(signature, mac('session', payload))) return null;
+  let body: { v?: unknown; exp?: unknown; n?: unknown };
+  try { body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
+  if (body?.v !== 1 || typeof body.exp !== 'number' || typeof body.n !== 'string') return null;
+  if (body.exp * 1000 <= now) return null;
+  const person = body.n;
+  return currentHostEntries().find((e) => sameText(personDigest(e.family, e.given), person)) ?? null;
+}
+
+/**
  * Does this token admit its holder as host right now? False for anything malformed, forged,
  * expired, or naming a person no longer on the list — and always false without a host list,
  * where there is nothing to be admitted to.
  */
 export function hostSessionAdmits(token: unknown, now = Date.now()): boolean {
-  if (!hostGateActive()) return false;
-  if (typeof token !== 'string' || !token || token.length > MAX_TOKEN) return false;
-  const parts = token.split('.');
-  if (parts.length !== 2) return false;
-  const [payload, signature] = parts;
-  if (!payload || !signature || !sameText(signature, mac('session', payload))) return false;
-  let body: { v?: unknown; exp?: unknown; n?: unknown };
-  try { body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return false; }
-  if (body?.v !== 1 || typeof body.exp !== 'number' || typeof body.n !== 'string') return false;
-  if (body.exp * 1000 <= now) return false;
-  const person = body.n;
-  return currentHostEntries().some((e) => sameText(personDigest(e.family, e.given), person));
+  return hostSessionEntry(token, now) !== null;
 }

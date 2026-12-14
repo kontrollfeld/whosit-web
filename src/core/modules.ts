@@ -178,4 +178,6 @@ export interface LoadedModule extends ModuleManifest {
   routes?: import('./ports').ModuleRoutes;
   /** Actions in a call (ports `ModuleAction`). */
   actions?: import('./ports').ModuleAction[];
+  /** A further way to sign in as host (ports `HostSignInLink`). */
+  hostSignIn?: import('./ports').HostSignInLink;
 }

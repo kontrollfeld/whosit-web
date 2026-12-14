@@ -1034,6 +1034,15 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   The guest's consent is the core's own dialog, which names the data before the module sees any.
   `ctx.frameOrigins` lists the app origins that may frame the module's page (for
   `frame-ancestors`). Tested in `test:call-actions`.
+- **Another way to sign in as host** (`hostSignIn` in what `register()` returns, `ctx.hosts`,
+  since 2026-12-15): on an instance with a host list, a module may offer a further sign-in — a
+  passkey, say. Its `{ label, path, manageLabel }` appears in `/capabilities` (`hostSignIn`, only
+  with a host list and while its feature is on); the sign-in card links it, and once signed in
+  `manageLabel` sits beside "Abmelden", each with `?zurueck=<path and query>`. `ctx.hosts.whoIs(token)`
+  names the list entry a tab's host session admits; `ctx.hosts.admit(family, given, via)` returns a
+  fresh host session for a person on the list NOW, null otherwise — the same token a wallet
+  sign-in gives, kept in the tab's `sessionStorage` (`whosit-host-session`). The wallet stays the
+  only way onto the list; a name taken off it stops working at once. Tested in `test:host-port`.
 - **Further credentials** (`credentialCatalog` in what `register()` returns, since 2026-11-02):
   requesting a driving licence or a membership in a call is no longer the core's — the
   `in-call-credentials` capability is declared by the module that brings the catalog
