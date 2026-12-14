@@ -2469,7 +2469,8 @@ function renderStatus(msg) {
     shareBox.hidden = true;
     reviewBox.hidden = true;
     startBar.hidden = true;
-    renderAuthCard('caller', msg.disclosedAttrs, { login: true });
+    // The sign-in checks both names against the list, whatever the call will show the guest.
+    renderAuthCard('caller', ['given_name', 'family_name'], { login: true });
     authBox.hidden = false;
     setActiveCard(authBox);
     setStatus('Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.');

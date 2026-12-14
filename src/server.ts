@@ -54,7 +54,7 @@ assertNarrowOrExit();
 import { recordAudit, setAuditForwarder } from './audit';
 import { initUsage, callStarted, participantLeft } from './usage';
 import { derivePseudonym, auditHash } from './pseudonym';
-import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit, enforceHostDisclosure } from './host-gate';
+import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit } from './host-gate';
 import { mintHostSession, hostSessionAdmits } from './host-session';
 import { staffGateActive, verifyStaffToken } from './staff-token';
 import { rateLimit, rateLimitFromEnv, clientIp, limitKey } from './rate-limit';
@@ -1448,7 +1448,12 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     // is only known now. Anyone not listed is removed from the room — otherwise an
     // unauthorised host would stay seated while the citizen waits, leaving the room in a
     // half-established state.
-    if (participant.role === 'caller' && !mayHost(participant.familyName, participant.givenName)) {
+    // Checked at the sign-in, and again whenever a signed-in host shows both names in a call: the
+    // person presenting must then be on the list too. A host who shows less — or nothing — has
+    // met the list at the sign-in already.
+    const signingIn = participant.role === 'caller' && hostGateActive() && !participant.admitted;
+    const showsBothNames = !!(participant.familyName && participant.givenName);
+    if (participant.role === 'caller' && (signingIn || showsBothNames) && !mayHost(participant.familyName, participant.givenName)) {
       console.log(`[host-gate] host refused room=${auditHash('room', room.id)} — not on the allowlist`);
       // The event yes, the name no: a refusal must not become the place where PID values
       // suddenly appear in the log.
@@ -1475,7 +1480,9 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     if (participant.role === 'caller' && hostGateActive() && !participant.admitted) {
       const session = mintHostSession(participant.familyName ?? '', participant.givenName ?? '');
       participant.admitted = true;
-      participant.verified = false;
+      // Identified for the call only if the call asks for nothing (the host stays anonymous):
+      // then there is no second presentation. Otherwise the offer below is for the call.
+      participant.verified = !requiresWalletPresentation(room.disclosedAttrs);
       participant.claims = undefined;
       participant.givenName = undefined;
       participant.familyName = undefined;
@@ -1487,6 +1494,7 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
       });
       send(participant.ws, { type: 'host-admitted', session });
       broadcastStatus(room);
+      maybeConnect(room);
       res.status(200).send('OK');
       void reissueAuthOffer(participant, room, publicOriginFrom(req));
       return;
@@ -1647,7 +1655,17 @@ function fullName(p?: Participant): string {
 /** The attributes THIS participant is on the hook for: a guest presents what the host
  *  requested, the host presents what it chose to disclose. Used for the offer and for
  *  every audit event about that participant. */
+/** What a host presents to sign in on an instance with a host list: the names the list holds. */
+const SIGN_IN_ATTRS: SemanticAttr[] = ['given_name', 'family_name'];
+
+/**
+ * What this participant presents now. A host on an instance with a host list who has not signed
+ * in yet presents for the SIGN-IN — both names, whatever the room shows the guest. Once signed
+ * in, the host shows what they chose for the call, like on any instance: anonymous included
+ * (./host-session).
+ */
 function attrsFor(room: Room, p: Participant): SemanticAttr[] {
+  if (p.role === 'caller' && hostGateActive() && !p.admitted) return SIGN_IN_ATTRS;
   return p.role === 'callee' ? room.requestedAttrs : room.disclosedAttrs;
 }
 
@@ -2014,25 +2032,18 @@ wss.on('connection', (ws, request) => {
       // sends this). Not on an instance without a verifier, where both sides are anonymous by force.
       const nextMode = isMode(msg.mode) ? msg.mode : room.mode;
       if (nextMode === 'inperson' && !VERIFIER_OFF
-        && !requiresWalletPresentation(nextRequest) && !requiresWalletPresentation(enforceHostDisclosure(nextDisclose) as SemanticAttr[])) {
+        && !requiresWalletPresentation(nextRequest) && !requiresWalletPresentation(nextDisclose)) {
         send(ws, { type: 'error', code: 'inperson-needs-data', message: '"Vor Ort" checks at least one attribute' });
         return;
       }
       if (isMode(msg.mode)) room.mode = msg.mode;
       room.openRoom = isMultiParty() && msg.openRoom === true; // late-join multi-guest room
       room.requestedAttrs = nextRequest;
-      // ENFORCE BEFORE ANYTHING ELSE. From here on only `newDisclose` exists — the list the
-      // client asked for must not survive this block. Two ways it goes wrong if it does:
-      //   - The wallet is only asked for what the client wanted, e.g. "requested items:
-      //     [family_name]" — the given name is missing, so the gate can never match and refuses its own operator. The dummy verifier hides
-      //     this, because it sends both names regardless.
-      //   - With an EMPTY selection no offer would be created at all, the host would count as
-      //     verified immediately, and since the gate only applies in the webhook they would
-      //     get through with NO ID document whatsoever. That is not a blemish; it voids the
-      //     gate.
-      const newDisclose = enforceHostDisclosure(nextDisclose) as SemanticAttr[];
-      // Compare against the equally enforced previous list, otherwise every setup on a tenant
-      // instance reports "changed" and triggers another wallet request.
+      // What the host shows in the call is their choice, anonymous included: on an instance with a
+      // host list they are signed in already (`admitted`, checked above), and the list was met
+      // there. Before the sign-in was its own step, both names were forced here, because the
+      // call's presentation was also the one compared with the list.
+      const newDisclose = nextDisclose;
       const changed = JSON.stringify(newDisclose) !== JSON.stringify(room.disclosedAttrs);
       room.disclosedAttrs = newDisclose;
       if (changed) {
@@ -2674,15 +2685,12 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
   console.log(`[join] ${participant.role} (${clientId.slice(0, 8)}) room=${auditHash('room', roomId)} resumed=${resumed} verified=${participant.verified} binding=${fp ? 'angefragt' : 'nein'} session=${auditHash('session', participant.sessionId)}`);
   firePlugins((p) => p.onJoin?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, resumed }));
 
-  // What this participant must present:
+  // What this participant must present (attrsFor):
   //  - guest (callee): the attributes the host requested
   //  - host (caller): the attributes the host chose to disclose (none → anonymous)
+  //  - host on an instance with a host list, not signed in yet: both names, for the sign-in
   //  - wantAuth (solo test path) changes nothing here: it must never lower the host's requirements
-  // With the host gate active, the host must disclose BOTH given and family name — otherwise
-  // there would be nothing to compare and they would never get through. Set on the room, not
-  // just on the request, so that interface, wallet query and check all show the same thing.
   if (participant.role === 'caller') {
-    room.disclosedAttrs = enforceHostDisclosure(room.disclosedAttrs) as SemanticAttr[];
     // Signed in earlier in this tab (./host-session): admitted without another sign-in. Checked
     // against the list as it stands now. A token that does not admit is simply ignored — the
     // page then shows the sign-in, as without one.
@@ -2694,7 +2702,7 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
   // Without a verifier the room's defaults (family name both ways) cannot be met: nobody is
   // asked for anything, so every participant counts as verified-anonymous right below.
   if (VERIFIER_OFF) { room.requestedAttrs = []; room.disclosedAttrs = []; }
-  const requiredAttrs = participant.role === 'callee' ? room.requestedAttrs : room.disclosedAttrs;
+  const requiredAttrs = VERIFIER_OFF ? [] : attrsFor(room, participant);
   // Decide the "nothing to present" case up front so the very first status is correct.
   // Covers both anonymous (empty) and derived-only sets — see ./wrp-policy.
   if (!participant.verified && !requiresWalletPresentation(requiredAttrs)) participant.verified = true;

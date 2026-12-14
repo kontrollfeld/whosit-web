@@ -222,27 +222,6 @@ export function normalizeHostName(s: string): string {
 }
 
 /**
- * What the host MUST disclose for the gate to work at all.
- *
- * Without this it locks out the operator: a room's default discloses only the family name
- * (`rooms.ts`), while `mayHost` requires both — so the host would never get through, and the
- * reason would be written nowhere. Symptom in the wallet's log:
- * "Verifier requested items: [family_name]".
- *
- * Disclosure is therefore ENFORCED rather than assumed. Data minimisation still holds: both
- * names are permitted under this instance's policy anyway, and whoever wants to host discloses
- * them necessarily — the gate compares precisely those.
- */
-export function enforceHostDisclosure<T extends string>(attrs: readonly T[]): T[] {
-  if (!hostGateActive()) return [...attrs];
-  const out = [...attrs];
-  for (const n of ['given_name', 'family_name'] as unknown as T[]) {
-    if (!out.includes(n)) out.push(n);
-  }
-  return out;
-}
-
-/**
  * Refuse to start when the gate CANNOT work.
  *
  * The dividing line between aborting and warning is whether a RESTART is needed to fix it.

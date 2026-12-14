@@ -277,7 +277,7 @@ try {
   const callAuth1 = await nextAuth(host1, auth1);
   check('a fresh offer follows at once, for the call', !!callAuth1 && offerIdOf(callAuth1.uri) !== offerIdOf(auth1.uri));
   const asked1b = requestedClaims(offerIdOf(callAuth1.uri));
-  check('the call offer asks for both names too', asked1b.has('given_name') && asked1b.has('family_name'), [...asked1b].join(','));
+  check('the call offer asks for what the room shows the guest (here the family name), not for the sign-in\'s names', asked1b.has('family_name') && !asked1b.has('given_name'), [...asked1b].join(','));
   host1.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'] });
   const st1c = await host1.wait('status', (m) => m.mode === 'chat');
   check('signed in, the host may arrange the call before presenting for it', st1c.mode === 'chat');
@@ -299,6 +299,42 @@ try {
   await present(offerIdOf(auth1d.uri), { given_name: 'Erika', family_name: 'Mustermann' });
   check('one presentation for the call is enough', !!(await host1b.wait('status', (m) => m.self?.verified === true).catch(() => null)));
   check('and it is not taken for a sign-in', !host1b.find('host-admitted'));
+
+  console.log('\nSigned in, a host may stay anonymous in the call');
+  const rA = room();
+  const hostA = participant(GATED_PORT, { roomId: rA, clientId: 'c-host-anon', hostSession: adm1.session });
+  sockets.push(hostA);
+  await hostA.wait('status', (m) => m.self?.admitted === true);
+  hostA.send({ type: 'set-config', mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: [] });
+  const stA = await hostA.wait('status', (m) => m.self?.verified === true && Array.isArray(m.disclosedAttrs) && m.disclosedAttrs.length === 0).catch(() => null);
+  check('anonymous: ready for the call without a second presentation', !!stA, JSON.stringify([...hostA.seen].reverse().find((m) => m.type === 'status')?.self));
+  check('and not counted as having presented', stA?.self?.presented !== true);
+  const guestA = participant(GATED_PORT, { roomId: rA, clientId: 'c-guest-anon' });
+  sockets.push(guestA);
+  const authGA = await guestA.wait('auth');
+  await present(offerIdOf(authGA.uri), { given_name: 'Wilhelmine', family_name: 'Unbekannt' });
+  await guestA.wait('status', (m) => m.self?.verified === true);
+  guestA.send({ type: 'confirm' }); hostA.send({ type: 'confirm' });
+  check('the call with an anonymous, signed-in host goes through', !!(await hostA.wait('ready', () => true, 6000).catch(() => null)));
+
+  console.log('\nA signed-in host who shows names in the call is checked again');
+  const rB = room();
+  const hostB = participant(GATED_PORT, { roomId: rB, clientId: 'c-host-names', hostSession: adm1.session });
+  sockets.push(hostB);
+  await hostB.wait('status', (m) => m.self?.admitted === true);
+  hostB.send({ type: 'set-config', mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'] });
+  await new Promise((r) => setTimeout(r, 400));
+  const authB = [...hostB.seen].reverse().find((m) => m.type === 'auth');
+  await present(offerIdOf(authB.uri), { given_name: 'Mallory', family_name: 'Unbekannt' });
+  check('someone else\'s names in the call are refused', !!(await hostB.wait('host-denied').catch(() => null)));
+  const rC = room();
+  const hostC = participant(GATED_PORT, { roomId: rC, clientId: 'c-host-family', hostSession: adm1.session });
+  sockets.push(hostC);
+  await hostC.wait('status', (m) => m.self?.admitted === true);
+  const authC = await hostC.wait('auth');
+  await present(offerIdOf(authC.uri), { family_name: 'Mustermann' });
+  const stC = await hostC.wait('status', (m) => m.self?.verified === true).catch(() => null);
+  check('showing only the family name needs no second check against the list', !!stC && !hostC.find('host-denied'));
 
   console.log('\nA forged or foreign token admits nobody');
   const forged = adm1.session.slice(0, -2) + (adm1.session.endsWith('AA') ? 'BB' : 'AA');
@@ -328,7 +364,7 @@ try {
   const asked2 = requestedClaims(offerIdOf(lastAuth.uri));
   check('given name requested despite choosing "family name only"', asked2.has('given_name'), [...asked2].join(','));
   const st2 = await host2.wait('status', (m) => Array.isArray(m.disclosedAttrs));
-  check('the interface shows the same list', (st2.disclosedAttrs || []).includes('given_name'), JSON.stringify(st2.disclosedAttrs));
+  check('the room keeps what the call will show — the sign-in asks for both names regardless', JSON.stringify(st2.disclosedAttrs) === '["family_name"]', JSON.stringify(st2.disclosedAttrs));
 
   console.log('\nChoosing anonymity does NOT lift the gate');
   const r3 = room();
