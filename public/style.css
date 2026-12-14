@@ -1588,11 +1588,19 @@ body.in-call #share :is(#invite-when-seg, #invite-lock-note, #schedule-block, #s
 /* ==== in-call credential requests (Pro): host panel · consent modal · tile badge ==== */
 
 /* host: picker panel above the call controls */
+/* The two pickers of a call ("Aktionen", "Nachweis anfordern") open ABOVE the call controls, like
+   the background picker. In the page flow they landed below a shared document or a long chat, out
+   of view, and the button seemed to do nothing. */
 .credreq-panel {
   display: grid; gap: 6px;
-  max-width: 26rem; margin: 12px auto 0;
-  padding: 10px;
+  position: fixed; z-index: 22; left: 50%; transform: translateX(-50%);
+  width: min(26rem, calc(100vw - 32px));
+  bottom: calc(max(14px, calc(6px + env(safe-area-inset-bottom))) + var(--cc-h, 62px) + 14px);
+  max-height: min(60vh, 28rem); overflow: auto;
+  margin: 0; padding: 10px;
+  box-shadow: var(--shadow);
 }
+.credreq-panel[hidden] { display: none; }
 .credreq-item {
   min-height: 0; padding: 9px 14px; text-align: left;
   background: var(--surface); color: var(--text);
