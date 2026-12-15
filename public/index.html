@@ -169,6 +169,8 @@
       <span id="host-signin-manage"></span>
       <button type="button" id="host-signout" class="ghost host-signout" hidden data-i18n>Abmelden</button>
     </div>
+    <!-- Right after a wallet sign-in: a module's offer (e.g. "create a passkey"), until dismissed. -->
+    <div id="host-signin-offer" class="host-signin-offer" role="status" hidden></div>
     <button id="restart-btn" class="restart" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v6h6" /><path d="M3 13a9 9 0 1 0 3-7.7L3 8" /></svg>
       <span id="restart-label" data-i18n>Neuen Anruf starten</span>
@@ -316,14 +318,19 @@
              start the request only on the button, and the button is the unmodified asset from
              public/vendor/d-you (an <img>, so no brand accent can recolour it). -->
         <p class="hint wallet-need" id="wallet-need" data-i18n-html>Dafür brauchst du die App <strong>d-you Wallet</strong> auf deinem Smartphone.</p>
-        <button type="button" id="dyou-open" class="dyou-btn" aria-haspopup="dialog" aria-controls="wallet-modal">
-          <img class="dyou-img" src="vendor/d-you/d-you-wallet_button_verify_de.svg" alt="Verifizieren mit d-you Wallet" width="202" height="55" />
-        </button>
+        <!-- The ways to sign in, side by side: the d-you button, and on the host sign-in the further
+             ways modules offer (capabilities `hostSignIn`, e.g. a passkey) — same height, with
+             free space around the d-you asset as the guide asks. -->
+        <div class="auth-buttons">
+          <button type="button" id="dyou-open" class="dyou-btn" aria-haspopup="dialog" aria-controls="wallet-modal">
+            <img class="dyou-img" src="vendor/d-you/d-you-wallet_button_verify_de.svg" alt="Verifizieren mit d-you Wallet" width="202" height="55" />
+          </button>
+          <span id="host-signin-alt" class="host-signin-alt" hidden></span>
+        </div>
+        <p class="hint host-signin-hint" id="host-signin-hint" hidden></p>
         <a class="wallet-info-link" id="wallet-info-link" href="https://eudi-wallet.gov.de/de" data-wallet-info target="_blank" rel="noopener" data-i18n>Was ist die d-you Wallet?</a>
       </div>
     </section>
-    <!-- Further ways to sign in as host that modules offer (capabilities `hostSignIn`), e.g. a passkey. -->
-    <p id="host-signin-alt" class="host-signin-alt" hidden></p>
     </div><!-- /setup-zone -->
 
     <!-- Invitation -->

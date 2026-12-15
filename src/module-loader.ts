@@ -254,13 +254,28 @@ export async function loadExtensions(): Promise<Extensions> {
  */
 function hostSignInLink(id: string, raw: unknown): import('./core/ports').HostSignInLink | undefined {
   if (raw === undefined) return undefined;
-  const r = raw as { label?: unknown; path?: unknown; manageLabel?: unknown };
-  const label = typeof r?.label === 'string' ? r.label.trim() : '';
-  const manage = typeof r?.manageLabel === 'string' ? r.manageLabel.trim() : '';
+  const r = raw as { label?: unknown; path?: unknown; manageLabel?: unknown; hint?: unknown; offer?: unknown; deviceMark?: unknown };
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const label = text(r?.label);
+  const manage = text(r?.manageLabel);
   const p = typeof r?.path === 'string' ? r.path : '';
   if (!label || label.length > 40 || manage.length > 40 || !/^\/[A-Za-z0-9._~\/-]*$/.test(p) || p.startsWith('//') || p.includes('..')) {
     console.warn(`[modules] "${id}": hostSignIn ignored (a label of at most 40 characters and a path on this instance expected)`);
     return undefined;
   }
-  return { label, path: p, ...(manage ? { manageLabel: manage } : {}) };
+  const out: import('./core/ports').HostSignInLink = { label, path: p, ...(manage ? { manageLabel: manage } : {}) };
+  // The optional parts are dropped one by one when malformed: the link itself still works.
+  const hint = text(r?.hint);
+  if (hint && hint.length <= 200) out.hint = hint;
+  else if (hint) console.warn(`[modules] "${id}": hostSignIn.hint ignored (at most 200 characters)`);
+  const o = r?.offer as { text?: unknown; label?: unknown } | undefined;
+  if (o !== undefined) {
+    const ot = text(o?.text), ol = text(o?.label);
+    if (ot && ol && ot.length <= 120 && ol.length <= 40) out.offer = { text: ot, label: ol };
+    else console.warn(`[modules] "${id}": hostSignIn.offer ignored (a text of at most 120 and a label of at most 40 characters expected)`);
+  }
+  const mark = text(r?.deviceMark);
+  if (mark && /^whosit-[a-z0-9-]{1,40}$/.test(mark)) out.deviceMark = mark;
+  else if (mark) console.warn(`[modules] "${id}": hostSignIn.deviceMark ignored (a key "whosit-…" of lowercase letters, digits and dashes expected)`);
+  return out;
 }

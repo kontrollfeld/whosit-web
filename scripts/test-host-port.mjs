@@ -31,7 +31,8 @@ writeFileSync(join(modDir, 'package.json'), JSON.stringify({
 }));
 writeFileSync(join(modDir, 'index.js'), `
 module.exports.register = () => ({
-  hostSignIn: { label: 'Mit Passkey anmelden', path: '/demo/anmelden', manageLabel: 'Passkey verwalten' },
+  hostSignIn: { label: 'Mit Passkey anmelden', path: '/demo/anmelden', manageLabel: 'Passkey verwalten',
+    hint: 'Nur zum Anmelden.', offer: { text: 'Nächstes Mal ohne QR-Code?', label: 'Passkey anlegen' }, deviceMark: 'whosit-demo' },
   routes(r, ctx) {
     r.get('/aktiv', (req, res) => res.json({ aktiv: ctx.hosts.active() }));
     r.get('/wer', (req, res) => res.json({ wer: ctx.hosts.whoIs(req.query.t) }));
@@ -86,7 +87,7 @@ try {
 
   console.log('\nThe sign-in link');
   const caps = await get('/capabilities');
-  check('with a host list, /capabilities names the module\'s link', JSON.stringify(caps.hostSignIn) === JSON.stringify([{ label: 'Mit Passkey anmelden', path: '/demo/anmelden', manageLabel: 'Passkey verwalten' }]), JSON.stringify(caps.hostSignIn));
+  check('with a host list, /capabilities names the module\'s link', JSON.stringify(caps.hostSignIn) === JSON.stringify([{ label: 'Mit Passkey anmelden', path: '/demo/anmelden', manageLabel: 'Passkey verwalten', hint: 'Nur zum Anmelden.', offer: { text: 'Nächstes Mal ohne QR-Code?', label: 'Passkey anlegen' }, deviceMark: 'whosit-demo' }]), JSON.stringify(caps.hostSignIn));
   check('the port says a host list is active', (await get('/demo/aktiv')).aktiv === true);
 
   console.log('\nAdmitting');

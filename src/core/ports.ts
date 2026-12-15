@@ -415,9 +415,25 @@ export interface HostPort {
 }
 
 /** A further way to sign in as host, linked from the core's sign-in card (`label`, e.g.
- *  "Mit Passkey anmelden") and, once signed in, next to "Abmelden" (`manageLabel`). The core adds
- *  `?zurueck=<the page's path and query>` so the module can send the tab back. */
-export interface HostSignInLink { label: string; path: string; manageLabel?: string; }
+ *  "Mit Passkey anmelden") beside the wallet button and, once signed in, next to "Abmelden"
+ *  (`manageLabel`). The core adds `?zurueck=<the page's path and query>` so the module can send
+ *  the tab back.
+ *
+ *  - `hint`: one line under the sign-in buttons — what this way is for and how one gets it.
+ *  - `offer`: shown for ten minutes after a WALLET sign-in in this tab, until dismissed: `text`
+ *    and a link (`label`) to `path` — e.g. "create a passkey now". Not after this module's own
+ *    sign-in, and not on a device that carries `deviceMark`.
+ *  - `deviceMark`: a localStorage key (`whosit-…`) the module's page sets on this origin when the
+ *    device has what this way needs (a passkey made here). Only a convenience for the layout —
+ *    with it the link is the card's emphasised button and the offer stays away; it admits nothing. */
+export interface HostSignInLink {
+  label: string;
+  path: string;
+  manageLabel?: string;
+  hint?: string;
+  offer?: { text: string; label: string };
+  deviceMark?: string;
+}
 
 /** What a module's routes get from the core. */
 export interface ModuleContext {

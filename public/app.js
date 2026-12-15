@@ -78,7 +78,7 @@ let hostSignInLinks = [];
 const HOST_SESSION_KEY = 'whosit-host-session';
 function hostSessionGet() { try { return sessionStorage.getItem(HOST_SESSION_KEY) || undefined; } catch { return undefined; } }
 function hostSessionSet(v) { try { if (typeof v === 'string' && v) sessionStorage.setItem(HOST_SESSION_KEY, v); } catch { /* sign in again next time */ } }
-function hostSessionClear() { try { sessionStorage.removeItem(HOST_SESSION_KEY); } catch { /* nothing kept */ } }
+function hostSessionClear() { try { sessionStorage.removeItem(HOST_SESSION_KEY); sessionStorage.removeItem('whosit-host-wallet-at'); } catch { /* nothing kept */ } }
 /**
  * Who the wallet will name as asking, when the page carries someone else's name (see
  * src/relying-party.ts). Default: disclose nothing — an unbranded instance has nothing to
@@ -252,26 +252,73 @@ const selfChip = $('self-chip');
 const selfLabel = $('self-label');
 const peerChipsEl = $('peer-chips');
 /**
- * A module's other ways to sign in as host (e.g. a passkey): on the sign-in card while signed
- * out, and beside "Abmelden" (as its manage link) while signed in. The module's page gets the
- * way back in `zurueck` — this page's path and query, never another origin.
+ * A module's other ways to sign in as host (e.g. a passkey): on the sign-in card beside the wallet
+ * button while signed out, with the module's one-line hint below; beside "Abmelden" (as its manage
+ * link) while signed in; and for ten minutes after a wallet sign-in in this tab, the module's
+ * offer (e.g. "create a passkey for this device"). The module's page gets the way back in
+ * `zurueck` — this page's path and query, never another origin.
+ *
+ * `deviceMark` is a localStorage key the module's page sets when this device has what its way
+ * needs: then its button is the emphasised one and the offer stays away. Layout only.
  */
+const HOST_WALLET_AT_KEY = 'whosit-host-wallet-at';
+const HOST_OFFER_MS = 10 * 60 * 1000;
+const HOST_KEY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>';
+function deviceMarked(x) { try { return !!(x.deviceMark && localStorage.getItem(x.deviceMark)); } catch { return false; } }
+function hostWalletAt() { try { return Number(sessionStorage.getItem(HOST_WALLET_AT_KEY)) || 0; } catch { return 0; } }
+function hostOfferDismissed(x) { try { return sessionStorage.getItem(`whosit-host-offer-off:${x.path}`) === '1'; } catch { return false; } }
+let hostOfferTimer = null;
 function renderHostSignInLinks(host, signedIn) {
   const alt = $('host-signin-alt');
+  const hint = $('host-signin-hint');
   const manage = $('host-signin-manage');
   const konto = $('host-konto');
+  const offer = $('host-signin-offer');
   const back = encodeURIComponent(location.pathname + location.search);
-  const link = (x, text) => { const a = document.createElement('a'); a.href = `${x.path}?zurueck=${back}`; a.textContent = t(text); return a; };
+  const href = (x) => `${x.path}?zurueck=${back}`;
+  const link = (x, text) => { const a = document.createElement('a'); a.href = href(x); a.textContent = t(text); return a; };
   if (alt) {
     alt.textContent = '';
-    if (host && !signedIn) for (const x of hostSignInLinks) alt.append(link(x, x.label));
+    if (host && !signedIn) for (const x of hostSignInLinks) {
+      const a = document.createElement('a');
+      a.href = href(x);
+      a.className = `host-signin-btn${deviceMarked(x) ? ' is-device' : ''}`;
+      a.innerHTML = HOST_KEY_ICON;
+      const span = document.createElement('span'); span.textContent = t(x.label); a.append(span);
+      alt.append(a);
+    }
     alt.hidden = !alt.childElementCount;
+  }
+  if (hint) {
+    // The hint explains how one gets this way — not needed on a device that already has it.
+    const lines = host && !signedIn ? hostSignInLinks.filter((x) => x.hint && !deviceMarked(x)).map((x) => t(x.hint)) : [];
+    hint.textContent = lines.join(' ');
+    hint.hidden = !lines.length;
   }
   if (manage) {
     manage.textContent = '';
-    if (host && signedIn) for (const x of hostSignInLinks) if (x.manageLabel) manage.append(link(x, x.manageLabel));
+    if (host && signedIn) for (const x of hostSignInLinks) if (x.manageLabel) { const a = link(x, x.manageLabel); a.className = 'host-manage-btn'; manage.append(a); }
   }
   if (konto) konto.hidden = !(host && signedIn);
+  if (offer) {
+    offer.textContent = '';
+    clearTimeout(hostOfferTimer);
+    const left = hostWalletAt() + HOST_OFFER_MS - Date.now();
+    const x = host && signedIn && left > 0 ? hostSignInLinks.find((y) => y.offer && !deviceMarked(y) && !hostOfferDismissed(y)) : undefined;
+    if (x) {
+      const p = document.createElement('p'); p.textContent = t(x.offer.text);
+      const go = link(x, x.offer.label); go.className = 'host-offer-go';
+      const later = document.createElement('button'); later.type = 'button'; later.className = 'ghost host-offer-later'; later.textContent = t('Nicht jetzt');
+      later.addEventListener('click', () => {
+        try { sessionStorage.setItem(`whosit-host-offer-off:${x.path}`, '1'); } catch { /* shown again on reload */ }
+        offer.hidden = true;
+      });
+      const row = document.createElement('div'); row.className = 'host-offer-row'; row.append(go, later);
+      offer.append(p, row);
+      hostOfferTimer = setTimeout(() => { offer.hidden = true; }, left);
+    }
+    offer.hidden = !x;
+  }
 }
 // Sign out of the host sign-in (instance with a host list only): forget the tab's sign-in and start
 // over on a fresh page — the room arranged so far goes with it.
@@ -1678,6 +1725,9 @@ function handle(msg) {
     // again. The status that follows shows the call set-up and the presentation for the call.
     case 'host-admitted':
       hostSessionSet(msg.session);
+      // A wallet sign-in in this tab (a module's own sign-in arrives as a stored session, without
+      // this message): for a few minutes a module may offer its way for next time.
+      try { sessionStorage.setItem(HOST_WALLET_AT_KEY, String(Date.now())); } catch { /* no offer then */ }
       // The wallet step was the sign-in: close it as done. The presentation for the call comes
       // with the next `auth`, on its own card.
       if (walletModalCtx === 'auth') walletModalSucceeded('auth');
