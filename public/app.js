@@ -78,7 +78,14 @@ let hostSignInLinks = [];
 const HOST_SESSION_KEY = 'whosit-host-session';
 function hostSessionGet() { try { return sessionStorage.getItem(HOST_SESSION_KEY) || undefined; } catch { return undefined; } }
 function hostSessionSet(v) { try { if (typeof v === 'string' && v) sessionStorage.setItem(HOST_SESSION_KEY, v); } catch { /* sign in again next time */ } }
-function hostSessionClear() { try { sessionStorage.removeItem(HOST_SESSION_KEY); sessionStorage.removeItem('whosit-host-wallet-at'); } catch { /* nothing kept */ } }
+function hostSessionClear() {
+  try {
+    sessionStorage.removeItem(HOST_SESSION_KEY);
+    // The sign-in's companions go with it: the next wallet sign-in may offer a module's way again.
+    sessionStorage.removeItem('whosit-host-wallet-at');
+    for (const k of Object.keys(sessionStorage)) if (k.startsWith('whosit-host-offer-off:')) sessionStorage.removeItem(k);
+  } catch { /* nothing kept */ }
+}
 /**
  * Who the wallet will name as asking, when the page carries someone else's name (see
  * src/relying-party.ts). Default: disclose nothing — an unbranded instance has nothing to
