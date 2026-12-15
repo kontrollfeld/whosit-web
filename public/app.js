@@ -3619,6 +3619,10 @@ function showCredPrompt(msg) {
     li.textContent = c.name + (c.mandatory ? '' : ' · ' + t('optional'));
     credClaimsEl.appendChild(li);
   }
+  // Where to get it, if the catalog says so (https only — checked by the core, again here).
+  const obtain = typeof msg.credential.obtainUrl === 'string' && /^https:\/\//.test(msg.credential.obtainUrl) ? msg.credential.obtainUrl : '';
+  $('cred-obtain-link').href = obtain || '#';
+  $('cred-obtain').hidden = !obtain;
   credAuthArea.hidden = true;
   credActions.hidden = false;
   credAccept.disabled = false; credDecline.disabled = false;

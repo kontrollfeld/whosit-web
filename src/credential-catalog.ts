@@ -40,6 +40,15 @@ export interface CatalogCredential {
    *  so a catalog entry can match several. mdoc uses only the FIRST (doctype_value is single). */
   credentialType: string | string[];
   claims: CatalogClaim[];
+  /** Ids of trust lists on the instance's verifier (EUDIPLO) that decide whose signature under
+   *  this credential is accepted — the catalog counterpart of EUDI_TRUST_LIST_IDS, which holds
+   *  for the PID only. The module names the list; what it contains is the operator's decision,
+   *  made on the verifier. Without one the query has no trust anchor: EUDIPLO 10 refuses to store
+   *  it (HTTP 400), 6.2 to 9 reject every presentation of the credential. */
+  trustListIds?: string[];
+  /** Where a participant can get this credential into a wallet (an issuer's page, a demo
+   *  issuer). Shown beside the consent prompt; https only. */
+  obtainUrl?: string;
 }
 
 /** The accepted type identifiers as a (non-empty) array. */
@@ -63,7 +72,18 @@ export function validEntry(e: any): e is CatalogCredential {
     && Array.isArray(e.claims) && e.claims.length > 0
     && e.claims.every((c: any) => c && typeof c.name === 'string'
       && Array.isArray(c.path) && c.path.length > 0
-      && c.path.every((s: any) => typeof s === 'string' || typeof s === 'number'));
+      && c.path.every((s: any) => typeof s === 'string' || typeof s === 'number'))
+    && (e.trustListIds === undefined || (Array.isArray(e.trustListIds) && e.trustListIds.length > 0
+      && e.trustListIds.length <= 10 && e.trustListIds.every((t: any) => typeof t === 'string' && TRUST_LIST_ID.test(t))))
+    && (e.obtainUrl === undefined || validObtainUrl(e.obtainUrl));
+}
+
+/** The same shape EUDI_TRUST_LIST_IDS allows: the last path segment of the published list. */
+const TRUST_LIST_ID = /^[A-Za-z0-9._-]{1,128}$/;
+
+function validObtainUrl(u: unknown): boolean {
+  if (typeof u !== 'string' || u.length > 300) return false;
+  try { const url = new URL(u); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
 }
 
 let source: (() => unknown[]) | null = null;
@@ -82,6 +102,8 @@ export function loadCatalog(): CatalogCredential[] {
   if (report !== warned) {
     warned = report;
     console.log(`[catalog] ${ok.length} credential(s): [${ok.map((c) => c.id).join(', ')}]${list.length > ok.length ? ` — ${list.length - ok.length} invalid entr(y/ies) skipped` : ''}`);
+    const untrusted = ok.filter((c) => !c.trustListIds);
+    if (untrusted.length) console.warn(`[catalog] no trust list for [${untrusted.map((c) => c.id).join(', ')}] — the verifier rejects every presentation of these (see trustListIds)`);
   }
   return ok;
 }
@@ -92,15 +114,21 @@ export function catalogEntry(id: string): CatalogCredential | undefined {
 
 /** The client-facing shape: display data only — enough to render menu + consent prompt. */
 export function publicCatalog(): Array<{
-  id: string; label: string; description?: string;
+  id: string; label: string; description?: string; obtainUrl?: string;
   claims: Array<{ name: string; mandatory: boolean }>;
 }> {
-  return loadCatalog().map((c) => ({
+  return loadCatalog().map(publicEntry);
+}
+
+/** One entry as a participant sees it — in the catalog and in the consent prompt. */
+export function publicEntry(c: CatalogCredential) {
+  return {
     id: c.id,
     label: c.label,
     description: c.description,
+    ...(c.obtainUrl ? { obtainUrl: c.obtainUrl } : {}),
     claims: c.claims.map((cl) => ({ name: cl.name, mandatory: cl.mandatory !== false })),
-  }));
+  };
 }
 
 function metaFor(c: CatalogCredential): Record<string, unknown> {
@@ -120,6 +148,9 @@ export function buildCatalogDcql(c: CatalogCredential): DcqlQuery {
       format: c.format,
       meta: metaFor(c),
       claims: c.claims.map((cl) => claimQuery(c.format, cl.path)),
+      ...(c.trustListIds?.length
+        ? { trusted_authorities: [{ type: 'etsi_tl' as const, values: c.trustListIds.map((trustListId) => ({ trustListId })) }] }
+        : {}),
     }],
   };
 }
@@ -192,6 +223,8 @@ export function hasMandatoryClaims(c: CatalogCredential, claims: Record<string, 
  *  call's request and a module's presentation of the same credential. */
 export function catalogConfigId(c: CatalogCredential): string {
   return 'cred_' + createHash('sha1')
-    .update([c.id, c.format, credentialTypes(c).join('+'), ...c.claims.map((cl) => cl.path.join('.'))].join('|'))
+    // Trust lists only when set, so an entry without them keeps the id it always had.
+    .update([c.id, c.format, credentialTypes(c).join('+'), ...c.claims.map((cl) => cl.path.join('.')),
+      ...(c.trustListIds?.length ? [`tl:${c.trustListIds.join('+')}`] : [])].join('|'))
     .digest('hex').slice(0, 12);
 }

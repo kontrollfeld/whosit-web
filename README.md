@@ -307,8 +307,9 @@ EUDIPLO holds, and it must list **every** query exactly. EUDIPLO 9 and 10 compar
 `{ format, claims, meta }` by the claims' paths, in order; the Hub's certificates list paths
 alone. A room may ask for any non-empty subset of the attributes, and each subset is its own
 entry (one credential entry per subset and format in the Hub's credential request).
-`npm run wrprc:credentials` prints the list to apply for (run it on the server, because profiles
-and policy change it), and `npm run wrprc:credentials -- --check` names what is missing. The app
+`npm run wrprc:credentials` prints the list to apply for (run it on the server, because profiles,
+policy and the modules' credential catalog change it — a catalog credential is one entry with all
+its claims), and `npm run wrprc:credentials -- --check` names what is missing. The app
 refuses an uncovered PID query with a clear message instead of letting EUDIPLO answer the wallet
 with a bare 400. At startup, an unreadable or expired certificate is fatal, and less than 30 days
 left is a warning.
@@ -1057,7 +1058,12 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   consent, wallet, result for the host). A host starts it from "Aktionen": a module action with
   `credential: true` runs this flow instead of opening a panel. Outside a call a module asks with
   `ctx.presentations.startCredential({ credentialId })` — only ids the catalog holds, the
-  mandatory claims or nothing. Tested in `test:credential-module`.
+  mandatory claims or nothing. Two optional fields per entry: `trustListIds`, the trust lists on
+  the instance's verifier that decide whose signature under this credential is accepted (sent as
+  the query's `trusted_authorities`; `EUDI_TRUST_LIST_IDS` holds for the PID only, and without a
+  list EUDIPLO rejects every presentation — the start log names such entries), and `obtainUrl`,
+  an https page where a participant gets the credential into a wallet, shown beside the consent
+  prompt. Tested in `test:credential-module`.
 - **Several modules side by side** are fine; their verification sinks all receive every record.
 - **Failure:** in production a listed module that does not load stops the start. In development
   it is skipped with a warning.

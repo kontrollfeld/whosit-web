@@ -713,7 +713,9 @@
     "Für dieses Gespräch ausweisen": "Identify yourself for this call",
     "Du bist angemeldet. Für dieses Gespräch zeigst du deinem Gast diese Angaben aus deiner <strong>Wallet</strong>:": "You are signed in. For this call you show your guest these details from your <strong>wallet</strong>:",
     "Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.": "Sign in with your EUDI wallet to hold calls.",
-    "Nicht jetzt": "Not now"
+    "Nicht jetzt": "Not now",
+    "Noch nicht in deiner Wallet?": "Not in your wallet yet?",
+    "Hier bekommst du ihn": "Get it here"
   },
   "fr": {
     "Video-, Audio- oder Chat-Anruf, bei dem ihr sicher wisst, mit wem ihr sprecht. Beide Seiten können sich per <strong>EUDI-Wallet</strong> ausweisen — und sehen <strong>vor dem Verbinden</strong>, was geteilt wird.": "Un appel vidéo, audio ou chat où vous savez avec certitude à qui vous parlez. Chaque partie peut s'identifier avec son <strong>portefeuille EUDI</strong> — et voir <strong>avant la connexion</strong> ce qui sera partagé.",
@@ -1429,6 +1431,8 @@
     "Für dieses Gespräch ausweisen": "S’identifier pour cet appel",
     "Du bist angemeldet. Für dieses Gespräch zeigst du deinem Gast diese Angaben aus deiner <strong>Wallet</strong>:": "Vous êtes connecté. Pour cet appel, vous montrez à votre invité ces informations de votre <strong>portefeuille</strong> :",
     "Melde dich mit deiner EUDI-Wallet an, um Gespräche zu führen.": "Connectez-vous avec votre portefeuille EUDI pour mener des appels.",
-    "Nicht jetzt": "Pas maintenant"
+    "Nicht jetzt": "Pas maintenant",
+    "Noch nicht in deiner Wallet?": "Pas encore dans votre portefeuille ?",
+    "Hier bekommst du ihn": "Obtenez-le ici"
   }
 }

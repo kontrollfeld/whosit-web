@@ -42,6 +42,11 @@ writeFileSync(join(modDir, 'index.js'), `
 const katalog = [
   { id: 'mitglied', label: 'Mitgliedsausweis', format: 'dc+sd-jwt', credentialType: 'urn:test:mitglied', claims: [{ path: ['member_id'], name: 'Mitgliedsnummer' }, { path: ['since'], name: 'Mitglied seit', mandatory: false }] },
   { id: 'kaputt', label: 'Ohne Felder', format: 'dc+sd-jwt', credentialType: 'x', claims: [] },
+  { id: 'schulung', label: 'Schulungsnachweis', format: 'dc+sd-jwt', credentialType: 'urn:test:schulung', claims: [{ path: ['course_date'], name: 'Datum' }],
+    trustListIds: ['demo-aussteller'], obtainUrl: 'https://aussteller.example/schulung/' },
+  { id: 'js-link', label: 'Skript-Link', format: 'dc+sd-jwt', credentialType: 'x', claims: [{ path: ['a'], name: 'A' }], obtainUrl: 'javascript:alert(1)' },
+  { id: 'http-link', label: 'Link ohne https', format: 'dc+sd-jwt', credentialType: 'x', claims: [{ path: ['a'], name: 'A' }], obtainUrl: 'http://aussteller.example/' },
+  { id: 'schlechte-liste', label: 'Liste falsch', format: 'dc+sd-jwt', credentialType: 'x', claims: [{ path: ['a'], name: 'A' }], trustListIds: ['../x'] },
 ];
 const held = new Map();
 module.exports.register = () => ({
@@ -59,12 +64,13 @@ module.exports.register = () => ({
 
 // ── Verifier stand-in ────────────────────────────────────────────────────────────────────────
 const offers = new Map();
+const configs = new Map();
 const readBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => r(b)); });
 const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
 const verifier = http.createServer(async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname;
   if (req.method === 'POST' && p === '/api/oauth2/token') return json(res, 200, { access_token: 't' });
-  if (req.method === 'POST' && p === '/api/verifier/config') { await readBody(req); return json(res, 200, {}); }
+  if (req.method === 'POST' && p === '/api/verifier/config') { const b = JSON.parse(await readBody(req)); configs.set(b.id, b); return json(res, 200, {}); }
   if (req.method === 'POST' && p === '/api/verifier/offer') {
     const b = JSON.parse(await readBody(req));
     const id = randomUUID();
@@ -178,8 +184,10 @@ try {
   const caps = await get('/capabilities');
   check('offered, and actions too', caps.enabled.includes('in-call-credentials') && caps.actions === true);
   const kat = (await get('/credential-catalog')).credentials;
-  check('the catalog is the module\'s — the invalid entry and the file are not in it', JSON.stringify(kat.map((c) => c.id)) === '["mitglied"]', JSON.stringify(kat.map((c) => c.id)));
-  check('the log names it once', (log.join('').match(/\[catalog\] 1 credential/g) || []).length >= 1);
+  check('the catalog is the module\'s — the invalid entries and the file are not in it', JSON.stringify(kat.map((c) => c.id)) === '["mitglied","schulung"]', JSON.stringify(kat.map((c) => c.id)));
+  check('the log names it once', (log.join('').match(/\[catalog\] 2 credential/g) || []).length >= 1);
+  check('an entry without a trust list is named in the log', /no trust list for \[mitglied\]/.test(log.join('')));
+  check('the obtain link is public, only where set', kat.find((c) => c.id === 'schulung')?.obtainUrl === 'https://aussteller.example/schulung/' && !('obtainUrl' in kat.find((c) => c.id === 'mitglied')), JSON.stringify(kat));
 
   const { host, guest, guestPeer } = await call();
   host.send({ type: 'actions-list' });
@@ -194,6 +202,17 @@ try {
   await deliver(offers.get(String(auth.uri).split('/').pop()), { status: 'completed', credentials: [{ values: [{ member_id: 'M-42', since: '2020' }] }] });
   const got = await host.wait('credential-presented');
   check('the host gets the values', JSON.stringify(got.claims) === JSON.stringify([{ name: 'Mitgliedsnummer', value: 'M-42' }, { name: 'Mitglied seit', value: '2020' }]), JSON.stringify(got.claims));
+  check('no trust anchor where the entry names none', Object.values(Object.fromEntries(configs)).some((c) => c.dcql_query.credentials[0].id === 'mitglied' && !('trusted_authorities' in c.dcql_query.credentials[0])));
+
+  host.send({ type: 'action-start', to: guestPeer, module: 'demo-nachweise', action: 'nachweis', choice: 'schulung' });
+  const ask2 = await guest.wait('credential-requested', (m) => m.credential.id === 'schulung');
+  check('the consent prompt carries where to get it', ask2.credential.obtainUrl === 'https://aussteller.example/schulung/', JSON.stringify(ask2));
+  guest.send({ type: 'credential-accept', requestId: ask2.requestId });
+  await guest.wait('credential-auth', (m) => m.requestId === ask2.requestId);
+  const cfg = [...configs.values()].find((c) => c.dcql_query.credentials[0].id === 'schulung');
+  check('the query names the entry\'s trust list', JSON.stringify(cfg?.dcql_query.credentials[0].trusted_authorities) === '[{"type":"etsi_tl","values":[{"trustListId":"demo-aussteller"}]}]', JSON.stringify(cfg?.dcql_query));
+  guest.send({ type: 'credential-decline', requestId: ask2.requestId });
+
   host.send({ type: 'action-start', to: guestPeer, module: 'demo-nachweise', action: 'nachweis', choice: 'kaputt' });
   check('an id the catalog does not hold: refused', !!(await host.wait('credential-error')));
 

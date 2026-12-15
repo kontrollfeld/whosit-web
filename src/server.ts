@@ -74,7 +74,7 @@ import { communityRoomStore, noopVerificationSink } from './core/community';
 import type { Extensions, ModuleContext, SignalingPlugin, VerificationEvent, VerificationEventType } from './core/ports';
 import { presentationPort, handlePresentationWebhook } from './presentations';
 import { createRun, runById, runsOf, endRun, panelPath, redeem as redeemRun, finish as finishRun, sweepRuns, type ActionRun } from './call-actions';
-import { catalogEntry, publicCatalog, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, claimKey, loadCatalog, credentialTypes, setCatalogSource, catalogConfigId } from './credential-catalog';
+import { catalogEntry, publicCatalog, publicEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, claimKey, loadCatalog, credentialTypes, setCatalogSource, catalogConfigId } from './credential-catalog';
 import { createRequest, requestBySession, requestById, hasPending, openRequestsInvolving, finishRequest, isFinished, type CredentialRequest } from './credential-requests';
 import { purgeVerifierSession } from './verifier-session';
 import { createPairing, joinPairing, pairingOfOwner, pairingOfPhone, endPairing } from './device-pairing';
@@ -1914,10 +1914,7 @@ function requestCredential(ws: WebSocket, msg: any): void {
     send(target.ws, {
       type: 'credential-requested', requestId: r.requestId, from: requester.peerId,
       fromName: fullName(requester),
-      credential: {
-        id: credential.id, label: credential.label, description: credential.description,
-        claims: credential.claims.map((cl) => ({ name: cl.name, mandatory: cl.mandatory !== false })),
-      },
+      credential: publicEntry(credential),
     });
     return;
 }

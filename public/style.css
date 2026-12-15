@@ -1621,6 +1621,8 @@ body.in-call #share :is(#invite-when-seg, #invite-lock-note, #schedule-block, #s
 }
 .cred-modal[hidden] { display: none; }
 .cred-dialog { max-width: 26rem; width: 100%; max-height: 90vh; overflow-y: auto; }
+.cred-obtain { margin-top: .25rem; }
+.cred-obtain a { font-weight: 600; color: var(--accent); }
 .cred-actions { margin-top: 14px; }
 .cred-actions button { flex: 1; }
 
