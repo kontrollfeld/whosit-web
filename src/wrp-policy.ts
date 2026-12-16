@@ -158,6 +158,29 @@ export const WRP_POLICIES: Record<string, WrpPolicy> = {
   },
 
   /**
+   * A request to a public authority — a report, a question about one's own account, an
+   * application by online form: name, date of birth and the registered address, so the
+   * authority knows beyond doubt who writes before it answers about that person's affairs.
+   *
+   * SANDBOX ONLY, like 'immobilien-mieterpruefung': no registration covers this purpose today. It
+   * lets an authority try its forms and its request management against the sandbox verifier,
+   * under a purpose that says what happens — a tenant check would be the wrong text to show a
+   * citizen. For production the authority needs its OWN registration and EUDIPLO tenant, and
+   * then a policy built from 'kommune-buergerservice' with the wording of that registration.
+   *
+   * The attribute set is the tenant check's, on purpose and in the same order: a sandbox
+   * registration certificate that lists name, date of birth and address covers both queries.
+   */
+  'behoerde-anliegen': {
+    purposeId: 'authority-request-identity-verification',
+    purposeText: 'Identitätsprüfung bei Anliegen an eine Behörde, etwa über ein Online-Formular (Sandbox)',
+    complianceNote:
+      'Nur im Sandbox-Betrieb: Für diesen Zweck besteht noch keine WRP-Registrierung. Vor dem Produktivbetrieb braucht die Behörde eine eigene Registrierung für genau diese Angaben.',
+    attributes: ['given_name', 'family_name', 'birth_date', 'address', 'pseudonym_id'],
+    status: 'sandbox-only',
+  },
+
+  /**
    * Testing what a wallet delivers: every attribute of the German PID (rulebook 1.0.1), in both
    * formats, as one request — names, dates, place of birth, address, nationality, birth name,
    * academic title, document type, every age group, the issuer and the eID's raw date of birth.

@@ -154,11 +154,12 @@ console.log('\nThe catalogue lists every policy once, with what stands behind it
   let k = [];
   try { k = JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { /* shown below */ }
   const ids = k.map((p) => p.policyId);
-  check('every named policy, the old alias not twice', JSON.stringify(ids) === JSON.stringify(['p2p-call', 'immobilien-mieterpruefung', 'beherbergung-meldeschein', 'pid-full-sandbox', 'kommune-buergerservice']), JSON.stringify(ids));
-  check('each with its status', k.map((p) => p.status).join() === 'registered,sandbox-only,sandbox-only,sandbox-only,template', k.map((p) => p.status).join());
+  check('every named policy, the old alias not twice', JSON.stringify(ids) === JSON.stringify(['p2p-call', 'immobilien-mieterpruefung', 'beherbergung-meldeschein', 'behoerde-anliegen', 'pid-full-sandbox', 'kommune-buergerservice']), JSON.stringify(ids));
+  check('each with its status', k.map((p) => p.status).join() === 'registered,sandbox-only,sandbox-only,sandbox-only,sandbox-only,template', k.map((p) => p.status).join());
   check('the PID test asks for one attribute, pid_all, and only it', JSON.stringify(k.find((p) => p.policyId === 'pid-full-sandbox')?.attributes) === '["pid_all"]', JSON.stringify(k.find((p) => p.policyId === 'pid-full-sandbox')));
   check('no other policy may ask for pid_all', k.filter((p) => p.attributes.includes('pid_all')).map((p) => p.policyId).join() === 'pid-full-sandbox', k.filter((p) => p.attributes.includes('pid_all')).map((p) => p.policyId).join());
   check('the guest registration asks for nationality, nothing else beyond the tenant check', JSON.stringify(k.find((p) => p.policyId === 'beherbergung-meldeschein')?.walletRequestable) === JSON.stringify(['given_name', 'family_name', 'birth_date', 'address', 'nationality']), JSON.stringify(k.find((p) => p.policyId === 'beherbergung-meldeschein')));
+  check('the request to an authority asks exactly what the tenant check asks, in the same order', JSON.stringify(k.find((p) => p.policyId === 'behoerde-anliegen')?.attributes) === JSON.stringify(k.find((p) => p.policyId === 'immobilien-mieterpruefung')?.attributes), JSON.stringify(k.find((p) => p.policyId === 'behoerde-anliegen')));
   check('derived attributes are not offered as requestable', k.every((p) => !p.walletRequestable.includes('pseudonym_id')), JSON.stringify(k.map((p) => p.walletRequestable)));
   check('independent of the active policy', (() => {
     const r2 = spawnSync('npx', ['tsx', '-e', `import { policyCatalog } from './src/wrp-policy'; console.log(JSON.stringify(policyCatalog()));`], { env: { ...process.env, EUDI_WRP_POLICY: 'immobilien-mieterpruefung', EUDI_WRP_NARROW: 'given_name,family_name' }, encoding: 'utf8' });
