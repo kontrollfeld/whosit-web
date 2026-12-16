@@ -23,7 +23,7 @@
 import { randomUUID, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import { createVerifierOffer, confirmedPresentation, ensureVerifierConfig, isVerificationSuccess, failureLogSuffix } from './eudiplo';
-import { buildDcql, selectedProfiles, normalizeClaims, detectPresentedProfile, pidConfigId, type SemanticAttr } from './credential-profiles';
+import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, pidConfigId, type SemanticAttr } from './credential-profiles';
 import { partitionAttributes, policyDescriptor, isDerived, requiresWalletPresentation } from './wrp-policy';
 import { purgeVerifierSession } from './verifier-session';
 import { catalogEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, catalogConfigId } from './credential-catalog';
@@ -97,7 +97,7 @@ export function presentationPort(module: string, deps: PresentationDeps): Presen
         throw new PresentationRefused(`attributes not permitted here: ${[...rejected, ...derived].join(', ')}`, [...rejected, ...derived]);
       }
       if (!requiresWalletPresentation(allowed)) throw new PresentationRefused('nothing to present');
-      const profiles = selectedProfiles();
+      const profiles = profilesFor(allowed);
       const requestId = pidConfigId(profiles.map((p) => p.id), allowed);
       await ensureVerifierConfig(requestId, buildDcql(profiles, allowed), 'pid');
       const p: Open = {

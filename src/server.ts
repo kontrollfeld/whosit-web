@@ -36,7 +36,7 @@ const OPERATOR = readOperatorPages();
 /** Who the wallet will show as asking, against whose name the page carries (see
  *  ./relying-party). Computed once: both inputs are environment variables. */
 const RELYING_PARTY = relyingParty(BRANDING?.name);
-import { buildDcql, selectedProfiles, normalizeClaims, detectPresentedProfile, pidConfigId as configId, type SemanticAttr, type CredentialProfile } from './credential-profiles';
+import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, pidConfigId as configId, type SemanticAttr, type CredentialProfile } from './credential-profiles';
 import { buildTransactionData, bindingSupported, bindingEnabled, normalizeFingerprint, sdpMatchesBinding, type TransactionDataEntry } from './channel-binding';
 import {
   resolveAttributes, partitionAttributes, PolicyViolationError, policyDescriptor,
@@ -155,7 +155,7 @@ let scopeConfigId: string | null = null;
 async function registerScopeConfig(): Promise<void> {
   const attrs = [...policyDescriptor().allowedAttributes] as SemanticAttr[];
   if (!requiresWalletPresentation(attrs)) return;
-  const profiles = selectedProfiles();
+  const profiles = profilesFor(attrs);
   const id = configId(profiles.map((p) => p.id), attrs);
   await ensureVerifierConfig(id, buildDcql(profiles, attrs), 'pid');
   scopeConfigId = verifierConfigId(id);
@@ -290,7 +290,7 @@ async function ensureAuthOffer(participant: Participant, attrs: SemanticAttr[], 
   const { allowed, rejected } = partitionAttributes(attrs);
   if (rejected.length) auditPolicyViolation(roomId ?? '', participant, allowed, rejected, 'narrowed');
   attrs = allowed;
-  const profiles = selectedProfiles();
+  const profiles = profilesFor(attrs);
   const dcql = buildDcql(profiles, attrs);
   const requestId = configId(profiles.map((p) => p.id), attrs);
   // kind:'pid' → the WRP whitelist is enforced against the outgoing query (see eudiplo.ts).

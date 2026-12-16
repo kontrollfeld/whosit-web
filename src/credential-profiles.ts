@@ -188,6 +188,9 @@ const CANONICAL_KEYS: readonly SemanticAttr[] = WALLET_REQUESTABLE;
  * ./registration-cert). Changing it, or adding a row, needs a new certificate for every instance
  * on the policy that uses it.
  *
+ * The mdoc column serves the response side only: a request for `pid_all` goes out as SD-JWT VC
+ * (`profilesFor`), and a wallet may still answer a combined request in either format.
+ *
  * Left out on purpose: what the German PID does not carry (portrait, sex, document number,
  * expiry and issuance date, the address as one string) and `status`, which is not a claim a
  * verifier requests.
@@ -385,6 +388,25 @@ export function selectedProfiles(): CredentialProfile[] {
     .map((id) => permitted.find((p) => p.id === id))
     .filter((p): p is CredentialProfile => !!p);
   return chosen.length ? chosen : permitted.filter((p) => p.id === 'pid_mdoc');
+}
+/**
+ * The profiles a request for `attrs` goes out in: `selectedProfiles()`, except for `pid_all`.
+ *
+ * `pid_all` goes out as SD-JWT VC only. Its mdoc form asks for all seven `age_over_NN` elements,
+ * and ISO/IEC 18013-5 allows a reader at most two of them per namespace, so that a set of age
+ * thresholds cannot pin down a date of birth. A verifier that enforces the rule refuses the whole
+ * response (observed 2026-12-16 with EUDIPLO 10.1.0, after the wallet had answered in mdoc).
+ * SD-JWT VC has no such limit on `age_equal_or_over`. Leaving mdoc out, rather than trimming its
+ * age elements, keeps the request equal to the SD-JWT entry a registration certificate for this
+ * claim set already lists.
+ *
+ * SD-JWT even where the configured profiles name mdoc alone: the mdoc request would fail anyway.
+ */
+export function profilesFor(attrs: readonly SemanticAttr[]): CredentialProfile[] {
+  const chosen = selectedProfiles();
+  if (!attrs.includes('pid_all')) return chosen;
+  const sdJwt = chosen.filter((p) => p.format === 'dc+sd-jwt');
+  return sdJwt.length ? sdJwt : activeProfiles().filter((p) => p.format === 'dc+sd-jwt');
 }
 export function profileById(id: string): CredentialProfile | undefined {
   return ALL_PROFILES.find((p) => p.id === id);

@@ -265,6 +265,38 @@ console.log('\nThe PID test policy asks for every attribute, in the order a cert
     !/birth_name|place_of_birth|raw_eid_birth_date|age_over_65/.test((def.stdout || '').trim().split('\n').pop()), def.stdout);
 }
 
+console.log('\nThe PID test policy goes out as SD-JWT VC only (mdoc allows at most two age_over_NN)');
+{
+  const run = (env, code) => {
+    const r = spawnSync('npx', ['tsx', '-e', code], { env: { ...process.env, ...env }, encoding: 'utf8' });
+    try { return JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { return { error: r.stderr || r.stdout }; }
+  };
+  const both = { EUDI_WRP_POLICY: 'pid-full-sandbox', EUDI_CREDENTIAL_PROFILES: 'pid_mdoc,pid_sdjwt' };
+  const o = run(both, `
+    import { buildDcql, profilesFor, selectedProfiles } from './src/credential-profiles';
+    import { uncoveredCredentials } from './src/registration-cert';
+    const q = buildDcql(profilesFor(['pid_all']), ['pid_all']);
+    // A certificate that lists the claim set in both formats, as one for this policy does.
+    const cert = { credentials: buildDcql(selectedProfiles(), ['pid_all']).credentials };
+    console.log(JSON.stringify({ ids: profilesFor(['pid_all']).map((p) => p.id), formats: q.credentials.map((c) => c.format),
+      sets: q.credential_sets ?? null, claims: q.credentials[0]?.claims.length, uncovered: uncoveredCredentials(q, cert) }));
+  `);
+  check('pid_all: only the SD-JWT profile', JSON.stringify(o.ids) === '["pid_sdjwt"]', JSON.stringify(o));
+  check('one credential query, dc+sd-jwt, no alternatives', JSON.stringify(o.formats) === '["dc+sd-jwt"]' && o.sets === null, JSON.stringify(o));
+  check('all 23 SD-JWT paths', o.claims === 23, JSON.stringify(o));
+  check('covered by a certificate that lists both formats', Array.isArray(o.uncovered) && o.uncovered.length === 0, JSON.stringify(o));
+  const mdocOnly = run({ EUDI_WRP_POLICY: 'pid-full-sandbox', EUDI_CREDENTIAL_PROFILES: 'pid_mdoc' }, `
+    import { profilesFor } from './src/credential-profiles';
+    console.log(JSON.stringify(profilesFor(['pid_all']).map((p) => p.id)));
+  `);
+  check('SD-JWT even when only mdoc is configured', JSON.stringify(mdocOnly) === '["pid_sdjwt"]', JSON.stringify(mdocOnly));
+  const other = run({ EUDI_CREDENTIAL_PROFILES: 'pid_mdoc,pid_sdjwt' }, `
+    import { profilesFor } from './src/credential-profiles';
+    console.log(JSON.stringify(profilesFor(['given_name', 'family_name', 'age_over_18']).map((p) => p.id)));
+  `);
+  check('every other request: the configured profiles, unchanged', JSON.stringify(other) === '["pid_mdoc","pid_sdjwt"]', JSON.stringify(other));
+}
+
 console.log('\nThe PID test policy: both formats read into the same object, empty kept, the rest dropped');
 {
   const r = spawnSync('npx', ['tsx', '-e', `
