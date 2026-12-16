@@ -42,6 +42,7 @@ import {
   resolveAttributes, partitionAttributes, PolicyViolationError, policyDescriptor,
   isDerived, requiresWalletPresentation, wrpStrict, WRP_PURPOSE_ID,
   activePolicyName, assertPolicyOrExit, assertNarrowOrExit, ALLOWED_PID_ATTRIBUTES, policyCatalog,
+  HOST_NAME_ATTRIBUTES,
 } from './wrp-policy';
 
 // Very early, before any server is built: an unknown policy name must not end in a silent
@@ -62,11 +63,9 @@ import { appPagePolicy } from './csp';
 
 // A configured host gate must also be ABLE to work. If this instance's policy permits no
 // name, there would be nothing to compare and nobody would ever get through — an unusable
-// instance whose reason is written nowhere.
-assertHostGateOrExit(
-  policyDescriptor().walletRequestable.includes('given_name') &&
-  policyDescriptor().walletRequestable.includes('family_name'),
-);
+// instance whose reason is written nowhere. A policy that requests the whole PID as `pid_all`
+// does yield the names (HOST_NAME_ATTRIBUTES).
+assertHostGateOrExit(HOST_NAME_ATTRIBUTES.length > 0);
 import type { Room, Participant, Role, Mode } from './rooms';
 import { linkPair, isLinked, isMode, clientModes, pageProtocol, PROTOCOL, MIN_PAGE_PROTOCOL, hasFreeSeat } from './rooms';
 import { loadExtensions } from './module-loader';
@@ -1686,8 +1685,9 @@ function fullName(p?: Participant): string {
 /** The attributes THIS participant is on the hook for: a guest presents what the host
  *  requested, the host presents what it chose to disclose. Used for the offer and for
  *  every audit event about that participant. */
-/** What a host presents to sign in on an instance with a host list: the names the list holds. */
-const SIGN_IN_ATTRS: SemanticAttr[] = ['given_name', 'family_name'];
+/** What a host presents to sign in on an instance with a host list: the request that yields the
+ *  names the list holds under this policy — the two names, or `pid_all` (./wrp-policy). */
+const SIGN_IN_ATTRS: SemanticAttr[] = [...HOST_NAME_ATTRIBUTES];
 
 /**
  * What this participant presents now. A host on an instance with a host list who has not signed

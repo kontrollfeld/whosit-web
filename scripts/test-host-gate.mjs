@@ -101,6 +101,25 @@ const withoutName = spawnSync('npx', ['tsx', '-e',
 check('a policy without host names -> exit 1', withoutName.status === 1, `status=${withoutName.status}`);
 check('the message names the way out', /policy|allowlist/i.test(withoutName.stderr || ''), (withoutName.stderr || '').slice(0, 100));
 
+console.log('\nThe host presents what yields the names under the active policy');
+/** HOST_NAME_ATTRIBUTES under a given environment. */
+function hostNameAttrs(env) {
+  const r = spawnSync('npx', ['tsx', '-e',
+    `import { HOST_NAME_ATTRIBUTES } from './src/wrp-policy'; console.log(JSON.stringify(HOST_NAME_ATTRIBUTES));`],
+    { env: { ...process.env, EUDI_WRP_POLICY: '', EUDI_WRP_NARROW: '', ...env }, encoding: 'utf8' });
+  return (r.stdout || '').trim().split('\n').pop() || r.stderr;
+}
+check('default policy: the two names', hostNameAttrs({}) === '["given_name","family_name"]', hostNameAttrs({}));
+check('a policy with more attributes: still only the two names',
+  hostNameAttrs({ EUDI_WRP_POLICY: 'immobilien-mieterpruefung' }) === '["given_name","family_name"]',
+  hostNameAttrs({ EUDI_WRP_POLICY: 'immobilien-mieterpruefung' }));
+// The whole PID is one request; the names arrive inside it. Asking for the two names alone would
+// be a request no registration certificate of that policy lists.
+check('the whole-PID policy: pid_all', hostNameAttrs({ EUDI_WRP_POLICY: 'pid-full-sandbox' }) === '["pid_all"]',
+  hostNameAttrs({ EUDI_WRP_POLICY: 'pid-full-sandbox' }));
+check('narrowed to one name: nothing to compare', hostNameAttrs({ EUDI_WRP_NARROW: 'family_name' }) === '[]',
+  hostNameAttrs({ EUDI_WRP_NARROW: 'family_name' }));
+
 const empty = spawnSync('npx', ['tsx', '-e',
   `import { assertHostGateOrExit } from './src/host-gate'; assertHostGateOrExit(false); console.log('weiter');`],
   { env: { ...process.env, EUDI_HOST_ALLOWLIST: '' }, encoding: 'utf8' });

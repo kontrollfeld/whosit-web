@@ -398,6 +398,24 @@ export const WALLET_REQUESTABLE: readonly AllowedPidAttribute[] = ALLOWED_PID_AT
 );
 
 /**
+ * What a host presents to be checked against a host list: the request under THIS policy that
+ * yields both names, or nothing when the policy yields none.
+ *
+ * Usually `given_name` and `family_name`. Under a policy that requests the whole PID as
+ * `pid_all` it is `pid_all`: the names arrive inside it, and a registration certificate
+ * authorizes an exact claims array, so asking for the two names alone would build a request no
+ * certificate lists and the wallet would refuse it.
+ *
+ * Empty: the policy asks for no name, and a host list has nothing to compare (assertHostGateOrExit).
+ */
+export const HOST_NAME_ATTRIBUTES: readonly AllowedPidAttribute[] =
+  WALLET_REQUESTABLE.includes('given_name') && WALLET_REQUESTABLE.includes('family_name')
+    ? ['given_name', 'family_name']
+    : WALLET_REQUESTABLE.includes('pid_all')
+      ? ['pid_all']
+      : [];
+
+/**
  * Purpose binding. ONE purpose, hard-coded: every presentation request this service can
  * emit serves it, which is what makes the whitelist above defensible. The id is the
  * stable key used in the audit log; the text is what the user is shown and what is put
