@@ -648,9 +648,12 @@ export async function deleteVerifierSession(sessionId: string): Promise<void> {
 /** Names from a webhook payload (thin wrapper over the format-aware normalizer). */
 export function extractNames(payload: any): { givenName?: string; familyName?: string } {
   const c = normalizeClaims(payload);
+  // Under 'pid-full-sandbox' the name arrives inside `pid_all`.
+  const given = c.given_name ?? c.pid_all?.given_name;
+  const family = c.family_name ?? c.pid_all?.family_name;
   return {
-    givenName: c.given_name != null ? String(c.given_name) : undefined,
-    familyName: c.family_name != null ? String(c.family_name) : undefined,
+    givenName: given != null ? String(given) : undefined,
+    familyName: family != null ? String(family) : undefined,
   };
 }
 

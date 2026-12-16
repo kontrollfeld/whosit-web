@@ -64,6 +64,9 @@ export const KNOWN_PID_ATTRIBUTES = [
   'issuing_country',
   'address',
   'nationality',
+  // Every attribute of the German PID as ONE request — only for the policy 'pid-full-sandbox',
+  // which exists to see what a wallet actually delivers. Not a shortcut for any real purpose.
+  'pid_all',
 ] as const;
 
 export type AllowedPidAttribute = (typeof KNOWN_PID_ATTRIBUTES)[number];
@@ -151,6 +154,29 @@ export const WRP_POLICIES: Record<string, WrpPolicy> = {
     complianceNote:
       'Nur im Sandbox-Betrieb: Für diesen Zweck besteht noch keine WRP-Registrierung. Vor dem Produktivbetrieb braucht der Beherbergungsbetrieb eine eigene Registrierung für genau diese Angaben.',
     attributes: ['given_name', 'family_name', 'birth_date', 'address', 'nationality', 'pseudonym_id'],
+    status: 'sandbox-only',
+  },
+
+  /**
+   * Testing what a wallet delivers: every attribute of the German PID (rulebook 1.0.1), in both
+   * formats, as one request — names, dates, place of birth, address, nationality, birth name,
+   * academic title, document type, every age group, the issuer and the eID's raw date of birth.
+   *
+   * SANDBOX ONLY, and it stays so: no real purpose needs all of this, so no registration for
+   * production will ever cover it. It exists for the people who build and run a verifier, to see
+   * which claims a wallet sends, in which format, and which of them arrive empty.
+   *
+   * One attribute, `pid_all`, rather than the parts: a registration certificate authorizes an
+   * exact claims array, so a host picking a subset would build a request no certificate lists.
+   * The order of the claims is fixed in `credential-profiles.ts` (FULL_PID) and is the order the
+   * certificate has to list them in.
+   */
+  'pid-full-sandbox': {
+    purposeId: 'pid-attribute-test',
+    purposeText: 'Test, welche Angaben eine Wallet aus der PID liefert (Sandbox)',
+    complianceNote:
+      'Nur im Sandbox-Betrieb: Fragt jede Angabe der PID ab, um zu prüfen, was eine Wallet liefert. Für einen echten Zweck ist das zu viel; im Livebetrieb deckt es keine Registrierung.',
+    attributes: ['pid_all'],
     status: 'sandbox-only',
   },
 

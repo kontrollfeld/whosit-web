@@ -117,6 +117,9 @@ const ATTR_LABEL: Record<string, string> = {
   issuing_country: 'ausstellender Staat',
   nationality: 'Staatsangehörigkeit',
   address: 'Anschrift',
+  pid_all:
+    'alle Angaben der PID: Name, Geburtsname, Geburtsdatum und -ort, Staatsangehörigkeit, Anschrift, ' +
+    'Doktorgrad, Dokumentart, die Altersstufen und die ausstellende Stelle',
 };
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

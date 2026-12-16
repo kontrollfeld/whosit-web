@@ -418,6 +418,8 @@ const ATTRIBUTES = [
   { key: 'birth_date', label: 'Geburtsdatum', policyOnly: true },
   { key: 'nationality', label: 'Staatsangehörigkeit', policyOnly: true },
   { key: 'address', label: 'Anschrift', policyOnly: true },
+  // Only under the test policy 'pid-full-sandbox': every attribute of the PID in one request.
+  { key: 'pid_all', label: 'Alle Angaben der PID', note: 'nur zum Testen in der Sandbox', policyOnly: true },
   { key: 'age_over_18', label: 'Über 18 Jahre', note: 'ohne Geburtsdatum' },
   // Derived server-side (HMAC, per room, gone with the process) — not a wallet claim.
   // Only meaningful IN ADDITION to a real attribute; on its own it is not verification.
@@ -448,6 +450,7 @@ const ATTR_ICONS = {
   pseudonym_id: '<path d="M2 12h4l3-9 4 18 3-9h6"/>',
   birth_date: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
   nationality: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+  pid_all: '<path d="M16 10h2"/><path d="M16 14h2"/><path d="M6.17 15a3 3 0 0 1 5.66 0"/><circle cx="9" cy="11" r="2"/><rect x="2" y="5" width="20" height="14" rx="2"/>',
   address: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
 };
 function attrIconEl(key) {
@@ -479,8 +482,37 @@ function attrResult(key, claims) {
     case 'address': { const a = formatAddress(claims.address); return a ? { label: 'Anschrift', value: a } : null; }
     // Not a wallet claim: derived by the server per room, gone when the process restarts.
     case 'pseudonym_id': return claims.pseudonym_id != null ? { label: 'Pseudonym', value: String(claims.pseudonym_id) } : null;
+    case 'pid_all': return pidAllRows(claims.pid_all);
     default: return null;
   }
+}
+// The test policy 'pid-full-sandbox': one row per PID attribute, in the order the server requests
+// them (src/credential-profiles.ts, FULL_PID). Values exactly as the wallet sent them — no title
+// case, no date format — because seeing what arrives is the point. Empty and missing are told
+// apart, and neither is shown as a value.
+const PID_ALL_LABELS = [
+  ['family_name', 'Nachname'], ['given_name', 'Vorname'], ['birth_date', 'Geburtsdatum'],
+  ['place_of_birth', 'Geburtsort'], ['nationality', 'Staatsangehörigkeit'],
+  ['resident_street', 'Straße und Hausnummer'], ['resident_postal_code', 'Postleitzahl'],
+  ['resident_city', 'Wohnort'], ['resident_state', 'Bundesland'], ['resident_country', 'Wohnsitzstaat'],
+  ['issuing_authority', 'Ausstellende Stelle'], ['issuing_country', 'Ausstellungsstaat'],
+  ['birth_name', 'Geburtsname'], ['source_document_type', 'Dokumentart'],
+  ['age_over_12', 'Mindestens 12 Jahre'], ['age_over_13', 'Mindestens 13 Jahre'], ['age_over_14', 'Mindestens 14 Jahre'],
+  ['age_over_16', 'Mindestens 16 Jahre'], ['age_over_18', 'Mindestens 18 Jahre'], ['age_over_21', 'Mindestens 21 Jahre'],
+  ['age_over_65', 'Mindestens 65 Jahre'], ['academic_title', 'Doktorgrad'], ['raw_eid_birth_date', 'Geburtsdatum laut Ausweis'],
+];
+function pidAllRows(all) {
+  if (!all || typeof all !== 'object') return null;
+  return PID_ALL_LABELS.map(([k, label]) => {
+    const v = all[k];
+    if (v === undefined || v === null) return { label, value: t('nicht geliefert'), muted: true };
+    if (v === '') return { label, value: t('leer geliefert'), muted: true };
+    // Age groups: only `true` is a statement, as for age_over_18 above.
+    if (v === true || v === 'true') return { label, badge: 'Ja' };
+    if (v === false || v === 'false') return { label, value: t('nicht nachgewiesen'), muted: true };
+    if (Array.isArray(v)) return { label, value: v.map(String).join(', ') };
+    return { label, value: typeof v === 'object' ? JSON.stringify(v) : String(v) };
+  });
 }
 // ISO date from the wallet (YYYY-MM-DD) in the reader's own format; anything else as it came.
 function formatBirthDate(v) {
@@ -501,22 +533,25 @@ function renderResultInto(container, claims, attrs, emptyMsg) {
   container.innerHTML = '';
   let any = false;
   for (const k of (attrs && attrs.length ? attrs : [])) {
-    const r = claims ? attrResult(k, claims) : null;
-    if (!r) continue;
-    any = true;
-    const row = document.createElement('div');
-    row.className = 'result-row';
-    const lab = document.createElement('span'); lab.className = 'r-label';
-    const ic = attrIconEl(k); if (ic) lab.appendChild(ic);
-    const txt = document.createElement('span'); txt.textContent = t(r.label); lab.appendChild(txt);
-    row.appendChild(lab);
-    if (r.badge) { const b = document.createElement('span'); b.className = 'r-badge'; b.textContent = '✓ ' + t(r.badge); row.appendChild(b); }
-    else {
-      const val = document.createElement('span'); val.className = 'r-value' + (r.muted ? ' muted' : ''); val.textContent = r.value;
-      if (r.title) val.title = r.title;
-      row.appendChild(val);
-    }
-    container.appendChild(row);
+    const res = claims ? attrResult(k, claims) : null;
+    if (!res) continue;
+    // One row per attribute — or several, for `pid_all`; the icon only on the first.
+    [].concat(res).forEach((r, i) => {
+      any = true;
+      const row = document.createElement('div');
+      row.className = 'result-row';
+      const lab = document.createElement('span'); lab.className = 'r-label';
+      const ic = i === 0 ? attrIconEl(k) : null; if (ic) lab.appendChild(ic);
+      const txt = document.createElement('span'); txt.textContent = t(r.label); lab.appendChild(txt);
+      row.appendChild(lab);
+      if (r.badge) { const b = document.createElement('span'); b.className = 'r-badge'; b.textContent = '✓ ' + t(r.badge); row.appendChild(b); }
+      else {
+        const val = document.createElement('span'); val.className = 'r-value' + (r.muted ? ' muted' : ''); val.textContent = r.value;
+        if (r.title) val.title = r.title;
+        row.appendChild(val);
+      }
+      container.appendChild(row);
+    });
   }
   if (!any) { const e = document.createElement('div'); e.className = 'result-empty'; e.textContent = t(emptyMsg); container.appendChild(e); }
 }
@@ -3514,7 +3549,7 @@ const aktionFenster = $('aktion-fenster');
 const aktionFrame = $('aktion-frame');
 let activeActionPrompt = null;
 let activeActionRun = null;
-const ACTION_ATTR_LABEL = { given_name: 'Vorname', family_name: 'Nachname', birth_date: 'Geburtsdatum', address: 'Anschrift', nationality: 'Staatsangehörigkeit', age_over_18: 'Über 18 Jahre', issuing_country: 'Ausstellungsstaat' };
+const ACTION_ATTR_LABEL = { given_name: 'Vorname', family_name: 'Nachname', birth_date: 'Geburtsdatum', address: 'Anschrift', nationality: 'Staatsangehörigkeit', age_over_18: 'Über 18 Jahre', issuing_country: 'Ausstellungsstaat', pid_all: 'Alle Angaben der PID' };
 
 function updateActionButton() {
   const on = isHost() && callStarted && !ended && actionsOffered && peers.size > 0;

@@ -134,11 +134,12 @@ const CONFIGURED = (process.env.EUDI_CREDENTIAL_PROFILES || 'pid_mdoc')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const PID_DOCTYPE = process.env.PID_MDOC_DOCTYPE || 'eu.europa.ec.eudi.pid.1';
 /**
- * The mdoc namespace of the age claims (`age_over_NN`). Not the doctype's: the German PID
- * (rulebook 1.0.1) carries them in its national namespace, next to `birth_name` and
- * `academic_title`, and only the EU attributes in `eu.europa.ec.eudi.pid.1`. A query for
- * `[eu.europa.ec.eudi.pid.1, age_over_18]` asks a German wallet for a claim it does not hold.
- * Set this to the doctype for a PID that follows the ARF rulebook alone.
+ * The mdoc namespace of the national claims: the age groups (`age_over_NN`), `birth_name`,
+ * `academic_title`, `source_document_type` and `raw_eid_birth_date` (MDOC_NATIONAL_KEYS). Not the
+ * doctype's: the German PID (rulebook 1.0.1) carries them in its national namespace, and only the
+ * EU attributes in `eu.europa.ec.eudi.pid.1`. A query for `[eu.europa.ec.eudi.pid.1, age_over_18]`
+ * asks a German wallet for a claim it does not hold. Set this to the doctype for a PID that
+ * follows the ARF rulebook alone. The name says "age" because the age claim was the first.
  */
 const PID_MDOC_AGE_NAMESPACE = process.env.PID_MDOC_AGE_NAMESPACE || 'eu.europa.ec.eudi.pid.de.1';
 for (const [name, value] of [['PID_MDOC_DOCTYPE', PID_DOCTYPE], ['PID_MDOC_AGE_NAMESPACE', PID_MDOC_AGE_NAMESPACE]]) {
@@ -180,6 +181,47 @@ const TRUST_LIST_IDS = (process.env.EUDI_TRUST_LIST_IDS || '')
 // requested, presented, thrown away, and nobody would see why.
 const CANONICAL_KEYS: readonly SemanticAttr[] = WALLET_REQUESTABLE;
 
+/**
+ * Every attribute of the German PID (rulebook 1.0.1), for `pid_all`: its mdoc element and its
+ * SD-JWT VC path. The ORDER is part of the contract — it is the order of the claims in the query,
+ * and a registration certificate authorizes an exact claims array, order included (see
+ * ./registration-cert). Changing it, or adding a row, needs a new certificate for every instance
+ * on the policy that uses it.
+ *
+ * Left out on purpose: what the German PID does not carry (portrait, sex, document number,
+ * expiry and issuance date, the address as one string) and `status`, which is not a claim a
+ * verifier requests.
+ */
+const FULL_PID: ReadonlyArray<{ mdoc: string; sdjwt: string[] }> = [
+  { mdoc: 'family_name', sdjwt: ['family_name'] },
+  { mdoc: 'given_name', sdjwt: ['given_name'] },
+  { mdoc: 'birth_date', sdjwt: ['birthdate'] },
+  // mdoc: a map whose only entry is `locality`; requested whole, since an mdoc path has two parts.
+  { mdoc: 'place_of_birth', sdjwt: ['place_of_birth', 'locality'] },
+  { mdoc: 'nationality', sdjwt: ['nationalities'] },
+  { mdoc: 'resident_street', sdjwt: ['address', 'street_address'] },
+  { mdoc: 'resident_postal_code', sdjwt: ['address', 'postal_code'] },
+  { mdoc: 'resident_city', sdjwt: ['address', 'locality'] },
+  { mdoc: 'resident_state', sdjwt: ['address', 'region'] },
+  { mdoc: 'resident_country', sdjwt: ['address', 'country'] },
+  { mdoc: 'issuing_authority', sdjwt: ['issuing_authority'] },
+  { mdoc: 'issuing_country', sdjwt: ['issuing_country'] },
+  { mdoc: 'birth_name', sdjwt: ['birth_name'] },
+  { mdoc: 'source_document_type', sdjwt: ['source_document_type'] },
+  { mdoc: 'age_over_12', sdjwt: ['age_equal_or_over', '12'] },
+  { mdoc: 'age_over_13', sdjwt: ['age_equal_or_over', '13'] },
+  { mdoc: 'age_over_14', sdjwt: ['age_equal_or_over', '14'] },
+  { mdoc: 'age_over_16', sdjwt: ['age_equal_or_over', '16'] },
+  { mdoc: 'age_over_18', sdjwt: ['age_equal_or_over', '18'] },
+  { mdoc: 'age_over_21', sdjwt: ['age_equal_or_over', '21'] },
+  { mdoc: 'age_over_65', sdjwt: ['age_equal_or_over', '65'] },
+  { mdoc: 'academic_title', sdjwt: ['title'] },
+  { mdoc: 'raw_eid_birth_date', sdjwt: ['raw_eid_birth_date'] },
+];
+
+/** The canonical keys of a `pid_all` value — the mdoc names, in FULL_PID order. */
+export const FULL_PID_KEYS: readonly string[] = FULL_PID.map((c) => c.mdoc);
+
 // Semantic attribute → canonical mdoc claim keys. Derived attributes (pseudonym_id) have
 // no wallet claim and map to nothing — see WALLET_REQUESTABLE in ./wrp-policy.
 const MDOC_KEYS: Record<SemanticAttr, string[]> = {
@@ -195,14 +237,18 @@ const MDOC_KEYS: Record<SemanticAttr, string[]> = {
   address: ['resident_street', 'resident_postal_code', 'resident_city', 'resident_country'],
   // ISO 3166-1 alpha-2 codes; the PID rulebook allows more than one.
   nationality: ['nationality'],
+  pid_all: FULL_PID.map((c) => c.mdoc),
 };
 
-// The mdoc namespace per attribute where it is not the doctype's (see PID_MDOC_AGE_NAMESPACE).
-// The response side needs no counterpart: EUDIPLO merges the claims of all namespaces into one
-// object, so `age_over_18` arrives flat whichever namespace carried it.
-const MDOC_NAMESPACE: Partial<Record<SemanticAttr, string>> = {
-  age_over_18: PID_MDOC_AGE_NAMESPACE,
-};
+// mdoc claim keys the German PID carries in its national namespace (see PID_MDOC_AGE_NAMESPACE);
+// every other key is in the doctype's. The response side needs no counterpart: EUDIPLO merges the
+// claims of all namespaces into one object, so `age_over_18` arrives flat whichever namespace
+// carried it.
+const MDOC_NATIONAL_KEYS: ReadonlySet<string> = new Set([
+  'age_over_12', 'age_over_13', 'age_over_14', 'age_over_16', 'age_over_18', 'age_over_21', 'age_over_65',
+  'birth_name', 'academic_title', 'source_document_type', 'raw_eid_birth_date',
+]);
+const mdocNamespace = (key: string) => (MDOC_NATIONAL_KEYS.has(key) ? PID_MDOC_AGE_NAMESPACE : PID_DOCTYPE);
 
 // Semantic attribute → SD-JWT-VC PID claim path(s) (best-effort; see file header note).
 const SDJWT_PATHS: Record<SemanticAttr, (string | number)[][]> = {
@@ -214,6 +260,7 @@ const SDJWT_PATHS: Record<SemanticAttr, (string | number)[][]> = {
   issuing_country: [['issuing_country']],
   address: [['address']],      // whole object: street_address, locality, postal_code, country
   nationality: [['nationalities']], // SD-JWT VC: plural, an array; mdoc: `nationality`
+  pid_all: FULL_PID.map((c) => c.sdjwt),
 };
 
 /**
@@ -262,6 +309,26 @@ const RECONSTRUCT: Partial<Record<SemanticAttr, Reconstruction>> = {
       return Object.keys(parts).length ? parts : undefined;
     },
   },
+  // Every FULL_PID claim under its mdoc name, whichever format answered: the mdoc key first,
+  // else the SD-JWT path. An empty string is kept as it came — telling "delivered empty" from
+  // "not delivered" is what the test policy is for. Only these keys are copied, never the rest.
+  pid_all: {
+    from: [...new Set(FULL_PID.flatMap((c) => [c.mdoc, c.sdjwt[0]]))],
+    build: (r) => {
+      const out: Record<string, unknown> = {};
+      for (const c of FULL_PID) {
+        let v = r[c.mdoc];
+        if (v == null) {
+          v = r;
+          for (const seg of c.sdjwt) v = v != null && typeof v === 'object' ? (v as any)[seg] : undefined;
+        }
+        // The place of birth: a map with only `locality` in both formats — kept as that string.
+        if (c.mdoc === 'place_of_birth' && v != null && typeof v === 'object' && !Array.isArray(v)) v = (v as any).locality;
+        if (v != null) out[c.mdoc] = v;
+      }
+      return Object.keys(out).length ? out : undefined;
+    },
+  },
 };
 
 /** Canonical names PLUS every raw name a value can arrive under. */
@@ -277,9 +344,9 @@ const pidMdoc: CredentialProfile = {
   format: 'mso_mdoc',
   credentialType: PID_DOCTYPE,
   edition: 'community',
-  // mdoc paths are [namespace, claimKey]; the namespace is the doctype's unless MDOC_NAMESPACE
-  // names another one.
-  claimPaths: (attr) => (MDOC_KEYS[attr] ?? []).map((k) => [MDOC_NAMESPACE[attr] ?? PID_DOCTYPE, k]),
+  // mdoc paths are [namespace, claimKey]; the namespace is the doctype's unless the key is a
+  // national one (MDOC_NATIONAL_KEYS).
+  claimPaths: (attr) => (MDOC_KEYS[attr] ?? []).map((k) => [mdocNamespace(k), k]),
   // A derived attribute (pseudonym_id → no claim keys) is NOT supported by any wallet
   // profile, so it never enters a DCQL query.
   supports: (attr) => (MDOC_KEYS[attr] ?? []).length > 0,

@@ -1467,8 +1467,11 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
       participant.claims.pseudonym_id = derivePseudonym(room.id, participant.clientId);
     }
     // Prefer claims read from the expected credential path over a whole-payload search.
-    participant.givenName = claims.given_name != null ? String(claims.given_name) : givenName;
-    participant.familyName = claims.family_name != null ? String(claims.family_name) : familyName;
+    // Under 'pid-full-sandbox' the name arrives inside `pid_all`.
+    const given = claims.given_name ?? claims.pid_all?.given_name;
+    const family = claims.family_name ?? claims.pid_all?.family_name;
+    participant.givenName = given != null ? String(given) : givenName;
+    participant.familyName = family != null ? String(family) : familyName;
     // Log only which claim KEYS were presented — never PID values (privacy/DSGVO).
     console.log(`[webhook] ${participant.role} verified, claims=[${Object.keys(claims).join(',')}] kanalgebunden=${participant.channelBound ? 'ja' : 'nein'}`);
 

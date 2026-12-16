@@ -46,7 +46,7 @@ check('permits exactly the four base attributes',
   JSON.stringify(std.allowedAttributes) === JSON.stringify(['given_name', 'family_name', 'age_over_18', 'pseudonym_id']),
   JSON.stringify(std.allowedAttributes));
 check('reports date of birth, country and address as waived',
-  JSON.stringify(std.retiredAttributes) === JSON.stringify(['birth_date', 'issuing_country', 'address', 'nationality']),
+  JSON.stringify(std.retiredAttributes) === JSON.stringify(['birth_date', 'issuing_country', 'address', 'nationality', 'pid_all']),
   JSON.stringify(std.retiredAttributes));
 check('does NOT ask the wallet for pseudonym_id',
   !std.walletRequestable.includes('pseudonym_id'), JSON.stringify(std.walletRequestable));
@@ -154,8 +154,10 @@ console.log('\nThe catalogue lists every policy once, with what stands behind it
   let k = [];
   try { k = JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { /* shown below */ }
   const ids = k.map((p) => p.policyId);
-  check('every named policy, the old alias not twice', JSON.stringify(ids) === JSON.stringify(['p2p-call', 'immobilien-mieterpruefung', 'beherbergung-meldeschein', 'kommune-buergerservice']), JSON.stringify(ids));
-  check('each with its status', k.map((p) => p.status).join() === 'registered,sandbox-only,sandbox-only,template', k.map((p) => p.status).join());
+  check('every named policy, the old alias not twice', JSON.stringify(ids) === JSON.stringify(['p2p-call', 'immobilien-mieterpruefung', 'beherbergung-meldeschein', 'pid-full-sandbox', 'kommune-buergerservice']), JSON.stringify(ids));
+  check('each with its status', k.map((p) => p.status).join() === 'registered,sandbox-only,sandbox-only,sandbox-only,template', k.map((p) => p.status).join());
+  check('the PID test asks for one attribute, pid_all, and only it', JSON.stringify(k.find((p) => p.policyId === 'pid-full-sandbox')?.attributes) === '["pid_all"]', JSON.stringify(k.find((p) => p.policyId === 'pid-full-sandbox')));
+  check('no other policy may ask for pid_all', k.filter((p) => p.attributes.includes('pid_all')).map((p) => p.policyId).join() === 'pid-full-sandbox', k.filter((p) => p.attributes.includes('pid_all')).map((p) => p.policyId).join());
   check('the guest registration asks for nationality, nothing else beyond the tenant check', JSON.stringify(k.find((p) => p.policyId === 'beherbergung-meldeschein')?.walletRequestable) === JSON.stringify(['given_name', 'family_name', 'birth_date', 'address', 'nationality']), JSON.stringify(k.find((p) => p.policyId === 'beherbergung-meldeschein')));
   check('derived attributes are not offered as requestable', k.every((p) => !p.walletRequestable.includes('pseudonym_id')), JSON.stringify(k.map((p) => p.walletRequestable)));
   check('independent of the active policy', (() => {
@@ -225,6 +227,75 @@ console.log('\nThe mdoc age claim is asked for in the namespace that carries it'
     mdocPaths(arf) ?? arf._err);
   const bad = ask({ PID_MDOC_AGE_NAMESPACE: 'eu europa' });
   check('a malformed namespace stops the process', !bad.q && /PID_MDOC_AGE_NAMESPACE/.test(bad._err || ''), JSON.stringify(bad).slice(0, 300));
+}
+
+console.log('\nThe PID test policy asks for every attribute, in the order a certificate lists them');
+{
+  // Written out from the German PID rulebook 1.0.1, not from the code: the order is what a
+  // registration certificate authorizes, so a change here means a new certificate.
+  const EU = 'eu.europa.ec.eudi.pid.1', DE = 'eu.europa.ec.eudi.pid.de.1';
+  const AGES = ['12', '13', '14', '16', '18', '21', '65'];
+  const wantMdoc = [
+    ...['family_name', 'given_name', 'birth_date', 'place_of_birth', 'nationality', 'resident_street', 'resident_postal_code',
+      'resident_city', 'resident_state', 'resident_country', 'issuing_authority', 'issuing_country'].map((k) => [EU, k]),
+    [DE, 'birth_name'], [DE, 'source_document_type'], ...AGES.map((a) => [DE, `age_over_${a}`]), [DE, 'academic_title'], [DE, 'raw_eid_birth_date'],
+  ];
+  const wantSdJwt = [
+    ['family_name'], ['given_name'], ['birthdate'], ['place_of_birth', 'locality'], ['nationalities'],
+    ['address', 'street_address'], ['address', 'postal_code'], ['address', 'locality'], ['address', 'region'], ['address', 'country'],
+    ['issuing_authority'], ['issuing_country'], ['birth_name'], ['source_document_type'],
+    ...AGES.map((a) => ['age_equal_or_over', a]), ['title'], ['raw_eid_birth_date'],
+  ];
+  const r = spawnSync('npx', ['tsx', '-e', `
+    import { buildDcql, selectedProfiles, permittedPidClaimPaths } from './src/credential-profiles';
+    import { WALLET_REQUESTABLE } from './src/wrp-policy';
+    console.log(JSON.stringify({ q: buildDcql(selectedProfiles(), [...WALLET_REQUESTABLE]), p: [...permittedPidClaimPaths()] }));
+  `], { env: { ...process.env, EUDI_WRP_POLICY: 'pid-full-sandbox', EUDI_CREDENTIAL_PROFILES: 'pid_mdoc,pid_sdjwt' }, encoding: 'utf8' });
+  let o = {};
+  try { o = JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { /* shown below */ }
+  const paths = (f) => JSON.stringify(o.q?.credentials?.find((c) => c.format === f)?.claims?.map((c) => c.path));
+  check('mdoc: 23 elements, the national ones in eu.europa.ec.eudi.pid.de.1', paths('mso_mdoc') === JSON.stringify(wantMdoc), paths('mso_mdoc') ?? r.stderr);
+  check('SD-JWT: 23 paths, address and age groups nested', paths('dc+sd-jwt') === JSON.stringify(wantSdJwt), paths('dc+sd-jwt') ?? r.stderr);
+  check('the egress allow-list carries every one of them', [...wantMdoc, ...wantSdJwt].every((w) => o.p?.includes(JSON.stringify(w))), JSON.stringify(o.p));
+  const def = spawnSync('npx', ['tsx', '-e', `
+    import { permittedPidClaimPaths } from './src/credential-profiles';
+    console.log(JSON.stringify([...permittedPidClaimPaths()]));
+  `], { encoding: 'utf8' });
+  check('under the default policy, none of the extra paths is permitted',
+    !/birth_name|place_of_birth|raw_eid_birth_date|age_over_65/.test((def.stdout || '').trim().split('\n').pop()), def.stdout);
+}
+
+console.log('\nThe PID test policy: both formats read into the same object, empty kept, the rest dropped');
+{
+  const r = spawnSync('npx', ['tsx', '-e', `
+    import { normalizeClaims } from './src/credential-profiles';
+    const wrap = (v) => ({ status: 'completed', credentials: [{ values: [v] }] });
+    const mdoc = wrap({ family_name:'MUSTERMANN', given_name:'ERIKA', birth_date:'1984-01-26', place_of_birth:{ locality:'BERLIN' },
+      nationality:['DE'], resident_street:'HEIDESTRASSE 17', resident_postal_code:'51147', resident_city:'KÖLN', resident_state:'',
+      resident_country:'DE', issuing_authority:'BMDS', issuing_country:'DE', birth_name:'GABLER', source_document_type:'ID',
+      age_over_12:true, age_over_13:true, age_over_14:true, age_over_16:true, age_over_18:true, age_over_21:true, age_over_65:false,
+      academic_title:'', raw_eid_birth_date:'1984-01-26', portrait:'x', sex:1 });
+    const sdjwt = wrap({ family_name:'MUSTERMANN', given_name:'ERIKA', birthdate:'1984-01-26', place_of_birth:{ locality:'BERLIN' },
+      nationalities:['DE'], address:{ street_address:'HEIDESTRASSE 17', postal_code:'51147', locality:'KÖLN', region:'', country:'DE' },
+      issuing_authority:'BMDS', issuing_country:'DE', birth_name:'GABLER', source_document_type:'ID',
+      age_equal_or_over:{ '12':true, '13':true, '14':true, '16':true, '18':true, '21':true, '65':false },
+      title:'', raw_eid_birth_date:'1984-01-26', portrait:'x', sex:1 });
+    console.log(JSON.stringify({ mdoc: normalizeClaims(mdoc), sdjwt: normalizeClaims(sdjwt) }));
+  `], { env: { ...process.env, EUDI_WRP_POLICY: 'pid-full-sandbox' }, encoding: 'utf8' });
+  let o = {};
+  try { o = JSON.parse((r.stdout || '').trim().split('\n').pop()); } catch { /* shown below */ }
+  check('only pid_all is kept', JSON.stringify(Object.keys(o.mdoc || {})) === '["pid_all"]' && JSON.stringify(Object.keys(o.sdjwt || {})) === '["pid_all"]', JSON.stringify(o).slice(0, 300) || r.stderr);
+  check('mdoc and SD-JWT give the same object', !!o.mdoc?.pid_all && JSON.stringify(o.mdoc.pid_all) === JSON.stringify(o.sdjwt?.pid_all), `${JSON.stringify(o.mdoc?.pid_all)} vs ${JSON.stringify(o.sdjwt?.pid_all)}`);
+  const a = o.sdjwt?.pid_all || {};
+  check('23 keys, under their mdoc names', Object.keys(a).length === 23 && a.birth_date === '1984-01-26' && a.resident_city === 'KÖLN' && a.academic_title === '', JSON.stringify(a));
+  check('place of birth as its locality', a.place_of_birth === 'BERLIN', JSON.stringify(a.place_of_birth));
+  check('an empty string stays empty, a false stays false', a.resident_state === '' && a.age_over_65 === false, JSON.stringify(a));
+  check('what the PID does not carry is not copied', !('portrait' in a) && !('sex' in a), JSON.stringify(a));
+  const other = spawnSync('npx', ['tsx', '-e', `
+    import { normalizeClaims } from './src/credential-profiles';
+    console.log(JSON.stringify(normalizeClaims({ status: 'completed', credentials: [{ values: [{ given_name:'ERIKA', birth_name:'GABLER', place_of_birth:{ locality:'BERLIN' } }] }] })));
+  `], { encoding: 'utf8' });
+  check('under the default policy, the extra claims are dropped', (other.stdout || '').trim().split('\n').pop() === '{"given_name":"ERIKA"}', other.stdout);
 }
 
 console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
