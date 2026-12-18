@@ -430,8 +430,9 @@ header { margin-bottom: 22px; }
 body.has-head:not(.in-call) #identities,
 body.has-head header .sub { display: none !important; }
 /* The status line only out of sight: it stays the live region screen readers hear, with its whole
-   text — the head shows its first sentence, and an error brings the band itself back. */
-body.has-head:not(.in-call) #status-bar:not([data-state="error"]) {
+   text — the head shows its first sentence, and an error brings the band itself back, as does the
+   done state (since 2026-12-18): one line in the head was too quiet for "you have done your part". */
+body.has-head:not(.in-call) #status-bar:not([data-state="error"]):not([data-state="done"]) {
   position: absolute !important; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
   overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
 }
@@ -2005,6 +2006,32 @@ body.pre-start.wizard[data-wkind="mode"] .app-strengths { display: block; }
 .status[data-state="prompt"] { border-color: var(--accent-border); }
 .status[data-state="error"]::before { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); animation: none; }
 .status[data-state="error"] { border-color: var(--danger); color: var(--danger-strong); }
+/* Your part is done, the others are next (app.js setDone): the one state that must read as
+   "finished" at a glance — green ground, a check instead of the dot, the headline in bold, and
+   who is being waited for pulsing in the other side's colour (the activity is over there). */
+.status-ico { display: none; }
+.status[data-state="done"] { align-items: flex-start; gap: 14px; padding: 16px 18px; background: var(--ok-soft); border: 1.5px solid var(--ok); color: var(--text); }
+.status[data-state="done"]::before { display: none; }
+.status[data-state="done"] .status-ico { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 50%; background: var(--ok); color: var(--surface); }
+.status[data-state="done"] .status-ico svg { width: 20px; height: 20px; }
+.status[data-state="done"] #status-text { display: grid; gap: 3px; }
+.status-head { font-size: 1.02rem; font-weight: 700; color: var(--ok-strong); text-wrap: balance; }
+.status-sub { font-size: 0.88rem; }
+.status-wait { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 0.8rem; color: var(--text-muted); }
+.status-wait::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--peer); animation: pulse 1.6s ease-in-out infinite; }
+/* The chips say the same: yours carries a check, theirs pulses while it is their turn. */
+body.status-done .id-chip.who-self .dot { position: relative; width: 16px; height: 16px; background: var(--ok); box-shadow: none; opacity: 1; }
+body.status-done .id-chip.who-self .dot::after {
+  content: ""; position: absolute; inset: 0; background: var(--surface);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 11px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 11px no-repeat;
+}
+body.status-done .id-chip.who-peer:not([data-agreed="1"]) { border-color: var(--peer-border); background: var(--peer-soft); color: var(--peer-strong); }
+body.status-done .id-chip.who-peer:not([data-agreed="1"]) .dot { background: var(--peer); opacity: 1; animation: pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .status-wait::before,
+  body.status-done .id-chip.who-peer .dot { animation: none; }
+}
 
 /* ---- connect button: green signal colour + waiting state ---- */
 #confirm-btn { background: var(--ok-btn); box-shadow: 0 8px 18px -8px rgba(5, 150, 105, 0.5); }

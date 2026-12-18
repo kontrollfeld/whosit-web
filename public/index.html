@@ -128,7 +128,7 @@
     <!-- The kicker names the current stage (native app only, see updateStepper): there the stepper
          is reduced to dots next to the logo, and the stage name moves here, onto the line that
          explains it — once instead of twice. Hidden from screen readers: the stepper says it. -->
-    <div id="status-bar" class="status" role="status" aria-live="polite"><span class="status-body"><span id="status-kicker" class="status-kicker" aria-hidden="true"></span><span id="status-text" data-i18n>Verbindung wird hergestellt …</span></span></div>
+    <div id="status-bar" class="status" role="status" aria-live="polite"><span class="status-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="status-body"><span id="status-kicker" class="status-kicker" aria-hidden="true"></span><span id="status-text" data-i18n>Verbindung wird hergestellt …</span></span></div>
 
     <!-- A newer version is out (app.js, showUpdateNotice): standing, for the same reason as the
          media notice below. Its look is the media notice's waiting state — nothing is wrong yet. -->

@@ -400,8 +400,46 @@ function statusState(msg) {
   return 'info';
 }
 const statusText = $('status-text'), statusKicker = $('status-kicker');
-function setStatus(msg, state) { statusBar.dataset.raw = msg; statusBar.dataset.state = state || statusState(msg); statusText.textContent = t(msg); }
-i18nReady.then(() => { if (statusBar.dataset.raw) setStatus(statusBar.dataset.raw); });
+let statusDone = null;
+function setStatus(msg, state, done) {
+  statusBar.dataset.raw = msg; statusBar.dataset.state = state || statusState(msg);
+  statusDone = done || null;
+  document.body.classList.toggle('status-done', !!done);
+  if (!done) { statusText.textContent = t(msg); return; }
+  const part = (cls, key) => { const el = document.createElement('span'); el.className = cls; el.textContent = t(key); return el; };
+  // Spaces between the parts keep textContent a plain sentence sequence: the call's head shows
+  // its first sentence (the headline) and screen readers hear all three in order.
+  statusText.replaceChildren(part('status-head', msg), ' ', part('status-sub', done.sub), ' ', part('status-wait', done.wait));
+}
+/** Your part is done and the others are next (since 2026-12-18). A one-line "warte auf die
+ *  anderen …" read like any other status, and people were unsure whether something was still
+ *  expected of them. This state says it in three parts: in bold what is done and whose turn it
+ *  is, below whether anything is left for you, and last who is being waited for, pulsing in the
+ *  other side's colour — the activity is over there. */
+function setDone(head, sub, wait) { setStatus(head, 'done', { sub, wait }); }
+/** Who the others are, seen from here: the words of the done state name them. */
+function othersAre(list) {
+  if (isHost()) return (list || []).length > 1 ? 'guests' : 'guest';
+  return (list || []).length === 1 && list[0].role === 'caller' ? 'host' : 'others';
+}
+const DONE_HEAD = {
+  guest: 'Alles erledigt – jetzt ist dein Gast dran.', guests: 'Alles erledigt – jetzt sind deine Gäste dran.',
+  host: 'Alles erledigt – jetzt ist Gastgeber:in dran.', others: 'Alles erledigt – jetzt sind die anderen dran.',
+};
+const AGREED_HEAD = {
+  guest: 'Du hast zugestimmt – jetzt ist dein Gast dran.', guests: 'Du hast zugestimmt – jetzt sind deine Gäste dran.',
+  host: 'Du hast zugestimmt – jetzt ist Gastgeber:in dran.', others: 'Du hast zugestimmt – jetzt sind die anderen dran.',
+};
+const WAIT_IDENTIFY = {
+  guest: 'Dein Gast weist sich gerade aus …', guests: 'Deine Gäste weisen sich gerade aus …',
+  host: 'Gastgeber:in weist sich gerade aus …', others: 'Die anderen weisen sich gerade aus …',
+};
+const WAIT_AGREE = {
+  guest: 'Warte, bis dein Gast zugestimmt hat …', guests: 'Warte, bis deine Gäste zugestimmt haben …',
+  host: 'Warte, bis Gastgeber:in zugestimmt hat …', others: 'Warte, bis alle zugestimmt haben …',
+};
+const DONE_SUB = 'Du musst nichts mehr tun. Lass die Seite offen, es geht von selbst weiter.';
+i18nReady.then(() => { if (statusBar.dataset.raw) setStatus(statusBar.dataset.raw, statusBar.dataset.state, statusDone); });
 function setLocalLabel(name) { localNameTag.textContent = name ? name + ' · ' + t('Du') : t('Du'); }
 
 // ---- attributes / formatting ----
@@ -2509,7 +2547,7 @@ function renderStatus(msg) {
     reviewBox.hidden = true;
     if (!isHost() && msg.self.verified) {
       setupBox.hidden = true; shareBox.hidden = true; authBox.hidden = true;
-      setStatus(presentedOf(msg.self) ? 'Ausgewiesen ✓ – warte, bis der Gastgeber den Anruf startet …' : 'Warte, bis der Gastgeber den Anruf startet …');
+      setDone(DONE_HEAD.host, 'Du musst nichts mehr tun. Der Anruf beginnt, sobald Gastgeber:in ihn startet.', 'Warte auf den Start …');
       return;
     }
     if (isHost() && allVerified) {
@@ -2557,7 +2595,10 @@ function renderStatus(msg) {
   if (isOpenRoom && msg.self.confirmed && !msg.revealed) {
     setupBox.hidden = true; authBox.hidden = true; startBar.hidden = true;
     shareBox.hidden = !isHost() || roomFull;
-    setStatus('Zugestimmt ✓ – warte auf weitere Teilnehmer …');
+    setDone('Du hast zugestimmt – jetzt fehlen nur noch weitere Teilnehmer.',
+      isHost() ? 'Teile den Link mit weiteren Teilnehmern. Sobald jemand beitritt, geht es von selbst weiter.'
+        : 'Du musst nichts mehr tun. Sobald jemand beitritt, geht es von selbst weiter.',
+      'Warte auf weitere Teilnehmer …');
     return;
   }
   // Non-open: confirmed, waiting for the others to confirm.
@@ -2565,7 +2606,8 @@ function renderStatus(msg) {
     setupBox.hidden = true; shareBox.hidden = true; authBox.hidden = true; startBar.hidden = true;
     renderReview(msg); reviewBox.hidden = false;
     reviewWait.hidden = true; setConfirmWaiting(true);
-    setStatus('Du hast zugestimmt — warte auf die anderen …');
+    const who = othersAre(msg.peers);
+    setDone(AGREED_HEAD[who], 'Du musst nichts mehr tun. Sobald alle zugestimmt haben, geht es von selbst weiter.', WAIT_AGREE[who]);
     return;
   }
 
@@ -2643,10 +2685,14 @@ function renderStatus(msg) {
     else if (here && !peerPresent) setStatus('Lass dein Gegenüber den QR-Code scannen. Ausweisen kannst du dich gleich oder danach.');
     else if (!peerPresent && msg.configPinned) setStatus('Geplanter Anruf — warte auf deinen Gast …');
     else if (!peerPresent && hostMustScan) setStatus('Richte den Anruf ein und schick den Link an deinen Gast. Ausweisen kannst du dich gleich oder später, wenn der Anruf beginnt.');
-    else if (!peerPresent && msg.self.verified) setStatus(presentedOf(msg.self) ? 'Du bist ausgewiesen ✓ – schick jetzt den Link an deinen Gast.' : 'Du bleibst anonym – schick jetzt den Link an deinen Gast.', 'ok');
+    else if (!peerPresent && msg.self.verified) {
+      setDone('Du bist startklar – jetzt fehlt nur noch dein Gast.', presentedOf(msg.self)
+        ? 'Schick den Link an deinen Gast. Sobald dein Gast da ist, geht es von selbst weiter.'
+        : 'Du bleibst anonym. Schick den Link an deinen Gast – sobald dein Gast da ist, geht es von selbst weiter.', 'Warte auf deinen Gast …');
+    }
     else if (!peerPresent) setStatus('Richte den Anruf ein und schick den Link an deinen Gast.');
     else if (hostMustScan) setStatus('Dein Gast ist da – weise dich jetzt aus.', 'prompt');
-    else if (someoneUnverified) setStatus(peerList.length > 1 ? 'Deine Gäste sind da und weisen sich gerade aus …' : 'Dein Gast ist da und weist sich gerade aus …', 'wait');
+    else if (someoneUnverified) setDone(DONE_HEAD[othersAre(peerList)], DONE_SUB, WAIT_IDENTIFY[othersAre(peerList)]);
     else setStatus('Gleich geschafft …');
   } else {
     setupBox.hidden = true; shareBox.hidden = true;
@@ -2666,8 +2712,8 @@ function renderStatus(msg) {
     }
     // A guest can be first in the room now (the host stepped away, see roomArrival) — say so
     // rather than "warte auf die anderen", which sounds like someone is already busy.
-    else if (!peerPresent) setStatus('Gastgeber:in ist noch nicht da – es geht automatisch weiter.', 'wait');
-    else if (!allVerified) setStatus(presentedOf(msg.self) ? 'Du bist ausgewiesen ✓ – warte auf die anderen …' : 'Du bleibst anonym – warte auf die anderen …');
+    else if (!peerPresent) setDone(DONE_HEAD.host, 'Du musst nichts mehr tun. Gastgeber:in ist noch nicht da – lass die Seite offen, es geht von selbst weiter.', 'Warte auf Gastgeber:in …');
+    else if (!allVerified) setDone(DONE_HEAD[othersAre(peerList)], DONE_SUB, WAIT_IDENTIFY[othersAre(peerList)]);
     else setStatus('Gleich geschafft …');
   }
 }
@@ -4616,13 +4662,13 @@ function initCallHead() {
     people.hidden = !cs.length;
     who.hidden = !whoOpen || !cs.length;
   }
-  /** The status line, as the head's second line: its first sentence, the rest behind ⓘ. Errors keep
-   *  their own coloured band below the head (style.css), so they are not repeated here. Screen
-   *  readers keep hearing the whole line from the status bar itself, which is only hidden from
+  /** The status line, as the head's second line: its first sentence, the rest behind ⓘ. Errors and
+   *  the done state keep their own coloured band below the head (style.css), so they are not
+   *  repeated here. Screen readers keep hearing the whole line from the status bar itself, which is only hidden from
    *  sight (style.css) — the head's copy is not a live region. */
   function renderSay() {
     const text = (statusText && statusText.textContent || '').trim();
-    if (!text || statusBar.dataset.state === 'error') { say.hidden = true; more.hidden = true; return; }
+    if (!text || statusBar.dataset.state === 'error' || statusBar.dataset.state === 'done') { say.hidden = true; more.hidden = true; return; }
     const split = text.match(/^(.+?[.!?])\s+(\S[\s\S]*)$/);
     const first = split ? split[1] : text, rest = split ? split[2] : '';
     if (sayText.textContent !== first) sayText.textContent = first;
