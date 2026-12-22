@@ -72,6 +72,10 @@ let verifierOff = false;
 let hostLoginRequired = false;
 /** Further ways to sign in as host that modules offer (capabilities `hostSignIn`). */
 let hostSignInLinks = [];
+/** A module's page after the call (capabilities `afterCall.path`), and this call's ticket for it
+ *  (from `ready`). Both needed; shown only after a call that was held. */
+let afterCallPath = null;
+let afterCallTicket = null;
 // The host's sign-in for this tab, on an instance with a host list (src/host-session.ts): kept in
 // sessionStorage — gone when the tab closes, never a cookie. Storage that refuses (private mode,
 // blocked site data) only means signing in again on the next page load.
@@ -140,6 +144,8 @@ async function refreshCaps() {
       verifierOff = j.verifier === 'none';
       if (j.relyingParty && typeof j.relyingParty === 'object') rpDisclosure = j.relyingParty;
       actionsOffered = j.actions === true;
+      const ac = j.afterCall && typeof j.afterCall.path === 'string' ? j.afterCall.path : '';
+      afterCallPath = ac.startsWith('/') && !ac.startsWith('//') ? ac : null;
     }
   } catch { /* keep defaults (all off, local whitelist mirror) */ }
   applyCapabilities();
@@ -3215,6 +3221,7 @@ function removePeer(peerId) {
 async function startCall(msg) {
   if (ended) return;
   if (msg.mode) mode = msg.mode;
+  if (typeof msg.afterCall === 'string') afterCallTicket = msg.afterCall;
   if (mode === 'inperson') { showInPersonDone(); return; }
 
   if (!callStarted) {
@@ -3854,7 +3861,7 @@ function onPeerGone(from) {
   peerMicMuted.delete(from);
   peerCamOff.delete(from);
   if (stagePeer === from) { stagePeer = null; stageAuto = false; }
-  if (peers.size === 0) { ended = true; teardownCall(); markRoomEnded(); showEnded(goneName ? t('{name} hat aufgelegt.', { name: goneName }) : goneAnon); }
+  if (peers.size === 0) { ended = true; teardownCall(); markRoomEnded(); showEnded(goneName ? t('{name} hat aufgelegt.', { name: goneName }) : goneAnon); showAfterCall(); }
   else { setStatus(goneName ? t('{name} hat den Anruf verlassen.', { name: goneName }) : 'Ein Teilnehmer hat den Anruf verlassen.'); revealCall(); }
 }
 
@@ -3997,11 +4004,35 @@ function finishInPerson(mine) {
     restartLabel.textContent = t('Neue Prüfung starten');
     restartBtn.hidden = false;
   }
+  showAfterCall();
   postToParent('ended', {});
 }
 $('ipd-finish').addEventListener('click', () => { haptic('medium'); finishInPerson(true); });
 
-function hangUp() { if (ended) return; ended = true; haptic('medium'); wsSend({ type: 'hangup' }); teardownCall(); markRoomEnded(); showEnded('Du hast aufgelegt.'); }
+function hangUp() { if (ended) return; ended = true; haptic('medium'); wsSend({ type: 'hangup' }); teardownCall(); markRoomEnded(); showEnded('Du hast aufgelegt.'); showAfterCall(); }
+
+// ---- the page after the call (a module's: capabilities `afterCall`) ----
+// Only after a call that was held and then ended (hung up here or there, "Fertig" in person) —
+// not after a refusal, a decline or a failed check, and never in an embed: the page that embeds
+// the call owns its end. The module's page gets this call's ticket and nothing else; it may set
+// the frame's height (`after-call:height`), at most a screen and a half, 0 hides it.
+const afterCallBox = $('after-call');
+const afterCallFrame = $('after-call-frame');
+function showAfterCall() {
+  if (!afterCallPath || !afterCallTicket || isEmbedded || !afterCallBox.hidden) return;
+  const u = apiUrl(afterCallPath.replace(/^\/+/, ''));
+  afterCallFrame.title = t('Nach dem Gespräch');
+  afterCallFrame.src = u + (u.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(afterCallTicket) + (isNativeApp() ? '&app=1' : '');
+  afterCallBox.hidden = false;
+}
+window.addEventListener('message', (e) => {
+  if (!afterCallFrame || e.source !== afterCallFrame.contentWindow) return;
+  const d = e.data;
+  if (!d || d.type !== 'after-call:height' || !Number.isFinite(d.height)) return;
+  const h = Math.max(0, Math.min(Math.round(window.innerHeight * 1.5), Math.ceil(d.height)));
+  afterCallFrame.style.height = h + 'px';
+  afterCallBox.classList.toggle('empty', h === 0);
+});
 /**
  * An ad-hoc call that ended stays ended in this browser: reloaded, the page used to enter the empty
  * room again and wait forever ("warte auf die anderen …"). Scheduled calls are left alone — their

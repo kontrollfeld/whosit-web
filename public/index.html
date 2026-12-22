@@ -175,6 +175,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v6h6" /><path d="M3 13a9 9 0 1 0 3-7.7L3 8" /></svg>
       <span id="restart-label" data-i18n>Neuen Anruf starten</span>
     </button>
+    <!-- A module's page after the call (capabilities `afterCall`) — see showAfterCall -->
+    <section id="after-call" class="after-call" hidden>
+      <iframe id="after-call-frame" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" allow="web-share; clipboard-write"></iframe>
+    </section>
     <!-- Back from the wallet in the browser although the call runs in the app — see showWalletDone -->
     <button id="back-to-app" class="back-to-app" hidden data-i18n>Zurück zur whosit-App</button>
 

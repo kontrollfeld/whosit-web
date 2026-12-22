@@ -1048,6 +1048,19 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   may admit. `ctx.clientKey(req)` is the key the core's own rate limits count a client under. The
   wallet stays the only way onto the list; a name taken off it stops working at once. Tested in
   `test:host-port` and `test:hostsession`.
+- **A page after the call** (`afterCall: { path }` in what `register()` returns, `ctx.afterCall`,
+  since 2026-12-22): a question, a thank-you or a next step under the end message. It is shown
+  only after a call that was held and then ended (hung up on either side, "Fertig" in person),
+  never after a refusal, a decline or a failed check, and never in an embedded call. The page
+  opens in a frame as `<path>?t=<ticket>` (`&app=1` in the native app) and may set the frame's
+  height with `postMessage({ type: 'after-call:height', height })`. Every participant gets a ticket
+  of their own with `ready`; `ctx.afterCall.check(ticket)` says what it stands for, and
+  `ctx.afterCall.redeem(ticket)` the same once: role, mode, whether this participant presented to
+  a wallet, whether more than two took part, the duration in tens of seconds and the day —
+  nothing about the person, not the room. So a page can ask "how was it?" of people who really
+  had a call, one answer each. Tickets live in memory for a day. One module's page at a time;
+  only that module may use the tickets, while its feature is on. `/capabilities` names the page
+  (`afterCall`). Tested in `test:after-call`.
 - **Further credentials** (`credentialCatalog` in what `register()` returns, since 2026-11-02):
   requesting a driving licence or a membership in a call is no longer the core's — the
   `in-call-credentials` capability is declared by the module that brings the catalog

@@ -2465,6 +2465,12 @@ html.ai-reveal body > :not(.app-intro) { animation: ai-app-in 0.8s cubic-bezier(
 .aktion-laeuft { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--ok-strong); font-weight: 600; flex-basis: 100%; }
 .aktion-punkt { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); animation: pulse 1.6s ease infinite; }
 .aktion-fenster iframe { flex: 1; width: 100%; border: 0; background: var(--bg); }
+/* A module's page after the call: under the end message, as tall as the page says (0 until then). */
+.after-call { margin: 0 0 16px; }
+.after-call iframe { display: block; width: 100%; height: 0; border: 0; background: transparent; color-scheme: normal; }
+/* Height 0, not display: none — a frame that is not laid out cannot measure its page, and would
+   never be able to say it has something to show. */
+.after-call.empty { margin: 0; }
 .aktion-gruppe { margin: 4px 4px 2px; font-size: 0.78rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); }
 @media (min-width: 900px) { body.aktion-offen main { margin-right: min(560px, 100vw); } }
 

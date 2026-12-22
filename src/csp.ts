@@ -19,7 +19,7 @@
  *   media-src blob: data:         the generated tones
  *   style-src 'unsafe-inline'     style attributes in the markup; styles cannot run code
  *   connect-src wss://<host>      the signaling socket ('self' alone misses wss in older Safari)
- *   frame-src 'self'              a module's action panel during a call
+ *   frame-src 'self'              a module's action panel during a call, its page after the call
  */
 import { createHash } from 'crypto';
 

@@ -73,6 +73,7 @@ import { communityRoomStore, noopVerificationSink } from './core/community';
 import type { Extensions, ModuleContext, SignalingPlugin, VerificationEvent, VerificationEventType } from './core/ports';
 import { presentationPort, handlePresentationWebhook } from './presentations';
 import { createRun, runById, runsOf, endRun, panelPath, redeem as redeemRun, finish as finishRun, sweepRuns, type ActionRun } from './call-actions';
+import { ticketFor, callLeft, checkTicket, redeemTicket, sweepTickets } from './after-call';
 import { catalogEntry, publicCatalog, publicEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, claimKey, loadCatalog, credentialTypes, setCatalogSource, catalogConfigId } from './credential-catalog';
 import { createRequest, requestBySession, requestById, hasPending, openRequestsInvolving, finishRequest, isFinished, type CredentialRequest } from './credential-requests';
 import { purgeVerifierSession } from './verifier-session';
@@ -899,6 +900,12 @@ function moduleContext(id: string): ModuleContext {
       },
     },
     frameOrigins: [...APP_ORIGINS],
+    // Only for the module whose page is shown after the call, and only while it is on: a ticket
+    // is that page's to spend, not every module's.
+    afterCall: {
+      check: (t) => (afterCallModule()?.id === id ? checkTicket(t) : null),
+      redeem: (t) => (afterCallModule()?.id === id ? redeemTicket(t) : null),
+    },
     hosts: {
       active: hostGateActive,
       whoIs: (t) => { const e = hostSessionEntry(t); return e ? { familyName: e.family, givenName: e.given, via: e.via, signedInAt: e.signedInAt } : null; },
@@ -957,6 +964,15 @@ function callActions(): Array<{ mod: NonNullable<Extensions['modules']>[number];
   return (ext.modules ?? []).filter((m) => m.actions?.length && m.features.some((f) => on.has(f.id)))
     .flatMap((m) => m.actions!.map((action) => ({ mod: m, action })));
 }
+/** The page a module shows after a call (ports `AfterCallPage`) — while its feature is on. */
+function afterCallModule(): NonNullable<Extensions['modules']>[number] | undefined {
+  const on = enabledFeatures();
+  return (ext.modules ?? []).find((m) => m.afterCall && m.features.some((f) => on.has(f.id)));
+}
+/** `afterCall` for a `ready`: this participant's ticket, when a page after the call is on. */
+function afterCallField(room: Room, p: Participant): { afterCall?: string } {
+  return afterCallModule() ? { afterCall: ticketFor(room, p) } : {};
+}
 function hostSignInLinks(): import('./core/ports').HostSignInLink[] {
   const on = enabledFeatures();
   return (ext.modules ?? []).filter((m) => m.hostSignIn && m.features.some((f) => on.has(f.id))).map((m) => m.hostSignIn!);
@@ -974,6 +990,7 @@ setInterval(() => {
     send(r.host.ws, { type: 'action-aborted', runId: r.id, from: r.guest.peerId, title: r.title });
     send(r.guest.ws, { type: 'action-cancelled', runId: r.id, title: r.title });
   }
+  sweepTickets();
 }, 60_000).unref();
 function moduleRouter(mod: NonNullable<Extensions['modules']>[number]): express.Router {
   let r = moduleRouters.get(mod.id);
@@ -1179,6 +1196,9 @@ app.get('/capabilities', publicCors, (_req, res) => {
     // Further ways to sign in as host that modules offer (ports `HostSignInLink`) — only with a
     // host list, and only while the module's feature is on.
     hostSignIn: hostGateActive() ? hostSignInLinks() : [],
+    // A module's page after the call (ports `AfterCallPage`), shown under the end message of a
+    // call that was held. Null when none is on.
+    afterCall: (() => { const m = afterCallModule(); return m ? { path: m.afterCall!.path } : null; })(),
     // Who the wallet will name as asking, when that is not who the page appears to be (see
     // ./relying-party). The client states it above the QR code. Always present, so a client
     // never has to guess from the absence of a field whether disclosure applies.
@@ -1831,7 +1851,7 @@ function maybeConnect(room: Room): void {
       // Inside its grace window: a page that (re)joins now learns it here, it missed `peer-away`.
       away: peer.graceTimer !== undefined,
     }));
-    send(p.ws, { type: 'ready', mode: room.mode, peers });
+    send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
   }
   callStarted(room);
   if (!readyFired.has(room)) {
@@ -1852,7 +1872,7 @@ function maybeFinishInPerson(room: Room): void {
   room.locked = true;
   for (const p of room.participants) {
     const peers = ext.roomStore.peersOf(room, p).map((peer) => ({ peerId: peer.peerId, name: fullName(peer), role: peer.role }));
-    send(p.ws, { type: 'ready', mode: room.mode, peers });
+    send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
   }
   if (!readyFired.has(room)) {
     readyFired.add(room);
@@ -1875,7 +1895,7 @@ function maybeConnectOpen(room: Room): void {
       role: peer.role,
       initiator: p.peerId < peer.peerId,
     }));
-    send(p.ws, { type: 'ready', mode: room.mode, peers });
+    send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
   }
   callStarted(room);
   if (!readyFired.has(room)) {
@@ -2420,6 +2440,7 @@ wss.on('connection', (ws, request) => {
         send(peer.ws, { type: 'hangup', from: participant.peerId });
       }
       firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'hangup' }));
+      callLeft(room, participant);
       if (participant.graceTimer) { clearTimeout(participant.graceTimer); participant.graceTimer = undefined; }
       purgeVerifierSession(participant.verifierSessionId, 'left');
       endRunsOf(participant);
@@ -2511,6 +2532,7 @@ const MAX_JOINS_PER_SOCKET = 20;
 function leaveRoom(room: Room, participant: Participant, closedAt = Date.now()): void {
   if (participant.graceTimer) { clearTimeout(participant.graceTimer); participant.graceTimer = undefined; }
   endSeatAuthority(participant);
+  callLeft(room, participant, closedAt);
   const peers = ext.roomStore.peersOf(room, participant);
   purgeVerifierSession(participant.verifierSessionId, 'left');
   participant.verifierSessionId = undefined;

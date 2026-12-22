@@ -234,18 +234,39 @@ export async function loadExtensions(): Promise<Extensions> {
 
     const loaded: LoadedModule = { ...m, spec: r.spec, clientAssetsDir: ext?.clientAssetsDir, routes: typeof ext?.routes === 'function' ? ext.routes : undefined,
       actions: Array.isArray(ext?.actions) ? ext.actions.filter((a) => a && typeof a.id === 'string' && typeof a.choices === 'function' && typeof a.path === 'function') : undefined,
-      hostSignIn: hostSignInLink(m.id, ext?.hostSignIn) };
+      hostSignIn: hostSignInLink(m.id, ext?.hostSignIn), afterCall: afterCallPage(m.id, ext?.afterCall) };
+    // One page after a call: a second would stand under the first and ask the same person twice.
+    const first = loaded.afterCall && merged.modules!.find((x) => x.afterCall);
+    if (first) {
+      console.warn(`[modules] "${m.id}": afterCall ignored — "${first.id}" already shows a page after the call`);
+      loaded.afterCall = undefined;
+    }
     merged.modules!.push(loaded);
     console.log(`[modules] loaded ${m.id}@${m.version} from "${r.spec}" — features: [${declared.join(', ') || 'none'}]`
       + (loaded.clientAssetsDir ? `, browser files under /modules/${m.id}/${m.clientAliases.map((a) => ` and /${a}/`).join('')}` : '')
       + (loaded.routes ? ', with routes' : '')
       + (loaded.actions?.length ? `, actions [${loaded.actions.map((a) => a.id).join(', ')}]` : '')
-      + (loaded.hostSignIn ? `, host sign-in "${loaded.hostSignIn.label}"` : ''));
+      + (loaded.hostSignIn ? `, host sign-in "${loaded.hostSignIn.label}"` : '')
+      + (loaded.afterCall ? `, page after the call ${loaded.afterCall.path}` : ''));
   }
 
   if (problems.length) configurationError(problems);
   merged.verificationSink = fanOut(sinks);
   return merged;
+}
+
+/** A path on this instance, nothing that could lead elsewhere — the core links it from its own page. */
+const localPath = (p: string) => /^\/[A-Za-z0-9._~\/-]*$/.test(p) && !p.startsWith('//') && !p.includes('..');
+
+/** A module's page after the call (ports `AfterCallPage`), checked: a path on this instance. */
+function afterCallPage(id: string, raw: unknown): import('./core/ports').AfterCallPage | undefined {
+  if (raw === undefined) return undefined;
+  const p = typeof (raw as { path?: unknown })?.path === 'string' ? (raw as { path: string }).path : '';
+  if (!localPath(p)) {
+    console.warn(`[modules] "${id}": afterCall ignored (a path on this instance expected)`);
+    return undefined;
+  }
+  return { path: p };
 }
 
 /**
@@ -259,7 +280,7 @@ function hostSignInLink(id: string, raw: unknown): import('./core/ports').HostSi
   const label = text(r?.label);
   const manage = text(r?.manageLabel);
   const p = typeof r?.path === 'string' ? r.path : '';
-  if (!label || label.length > 40 || manage.length > 40 || !/^\/[A-Za-z0-9._~\/-]*$/.test(p) || p.startsWith('//') || p.includes('..')) {
+  if (!label || label.length > 40 || manage.length > 40 || !localPath(p)) {
     console.warn(`[modules] "${id}": hostSignIn ignored (a label of at most 40 characters and a path on this instance expected)`);
     return undefined;
   }

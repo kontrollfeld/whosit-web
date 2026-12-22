@@ -435,6 +435,50 @@ export interface HostSignInLink {
   deviceMark?: string;
 }
 
+/**
+ * A page a module shows after a call — a question, a thank-you, a next step. The core shows it
+ * under the end message of a call that really started, in a frame, with a one-time ticket in its
+ * address (`<path>?t=<ticket>`; in the native app also `&app=1`). Not in an embedded call: the
+ * page that embeds it owns its end. Not after a call that was refused, declined or broken off by
+ * a failed check — only after one that was held and then ended.
+ *
+ *   path    the page, on this instance (e.g. /after/). The core links nothing else.
+ *
+ * The page may tell the frame its height: `parent.postMessage({ type: 'after-call:height',
+ * height }, origin)`. Its ticket it exchanges through `ModuleContext.afterCall`. One module's page
+ * at a time: when two modules offer one, the first loaded wins and the loader says so.
+ */
+export interface AfterCallPage {
+  path: string;
+}
+
+/**
+ * What an after-call ticket stands for — the call, never the person: no name, no room, no
+ * address, no time of day.
+ */
+export interface AfterCallFacts {
+  /** caller = the host, callee = a guest. */
+  role: Role;
+  mode: Mode;
+  /** This participant presented to a wallet in the call, rather than taking part anonymously. */
+  wallet: boolean;
+  /** More than two people took part. */
+  group: boolean;
+  /** From the start of the call until this participant's call ended (or until now, while it has
+   *  not), in whole tens of seconds. */
+  seconds: number;
+  /** The day the call started, UTC: YYYY-MM-DD. */
+  day: string;
+}
+
+/** The after-call ticket, for a module's routes. Tickets are held in memory for a day. */
+export interface AfterCallPort {
+  /** What the ticket stands for, without spending it. Null for an unknown, spent or expired one. */
+  check(ticket: string): AfterCallFacts | null;
+  /** The same, once — the ticket is spent: one answer per participant and call. */
+  redeem(ticket: string): AfterCallFacts | null;
+}
+
 /** What a module's routes get from the core. */
 export interface ModuleContext {
   presentations: PresentationPort;
@@ -457,6 +501,8 @@ export interface ModuleContext {
   /** Origins that may frame this instance's pages besides itself — the native app's bundle
    *  origin(s), whose call screen opens an action's page in a panel. For `frame-ancestors`. */
   frameOrigins: string[];
+  /** The after-call ticket (AfterCallPort). Optional: cores before 2026-12-22 do not have it. */
+  afterCall?: AfterCallPort;
 }
 
 /**
@@ -489,6 +535,8 @@ export interface Extensions {
   actions?: ModuleAction[];
   /** A further way to sign in as host (see HostSignInLink, HostPort). Optional. */
   hostSignIn?: HostSignInLink;
+  /** A page after the call (see AfterCallPage, AfterCallPort). Optional. */
+  afterCall?: AfterCallPage;
   /** The catalog of further credentials a host may request (../credential-catalog) — only a
    *  module provides one (@whosit/nachweise); entries are validated on every read. */
   credentialCatalog?: () => unknown[];

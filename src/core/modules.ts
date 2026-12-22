@@ -180,4 +180,6 @@ export interface LoadedModule extends ModuleManifest {
   actions?: import('./ports').ModuleAction[];
   /** A further way to sign in as host (ports `HostSignInLink`). */
   hostSignIn?: import('./ports').HostSignInLink;
+  /** A page after the call (ports `AfterCallPage`). */
+  afterCall?: import('./ports').AfterCallPage;
 }
