@@ -1173,10 +1173,19 @@ function enabledFeatures(): Set<string> {
  * between the operator and whoever runs the instance unless the operator says otherwise.
  */
 const USAGE_PUBLIC = /^(1|on|true|yes)$/i.test((process.env.EUDI_USAGE_PUBLIC || '').trim());
+// EUDI_USAGE_PUBLIC_SINCE=YYYY-MM: publish only from that month on — say, from a launch, when the
+// months before were the operator's own tests. A value that is no month is ignored, and said so.
+const USAGE_PUBLIC_SINCE = (() => {
+  const v = (process.env.EUDI_USAGE_PUBLIC_SINCE || '').trim();
+  if (!v) return null;
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return v;
+  console.warn(`[usage] EUDI_USAGE_PUBLIC_SINCE=${v.slice(0, 20)} ignored: expected YYYY-MM`);
+  return null;
+})();
 app.get('/usage/totals', publicCors, (_req, res, next) => {
   if (!USAGE_PUBLIC) return next();
   res.set('Cache-Control', 'public, max-age=60');
-  res.json(usageTotals());
+  res.json(usageTotals(undefined, USAGE_PUBLIC_SINCE));
 });
 
 app.get('/capabilities', publicCors, (_req, res) => {

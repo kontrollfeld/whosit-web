@@ -53,6 +53,8 @@ const text = readFileSync(join(tmp, 'a.json'), 'utf8');
 check('one line in the fixed shape the host reads with sed', text === '{"months":{"2026-10":{"calls":2,"seconds":2400}}}\n', JSON.stringify(text));
 check('serialize sorts months', serialize({ months: { '2026-11': { calls: 1, seconds: 2 }, '2026-09': { calls: 3, seconds: 4 } } }) === '{"months":{"2026-09":{"calls":3,"seconds":4},"2026-11":{"calls":1,"seconds":2}}}\n', '');
 check('totals: sums over all months, the first month, minutes rounded', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 } } })) === '{"calls":8,"minutes":31,"since":"2026-09"}', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 } } })));
+check('totals from a month on: earlier months left out, since says from when', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 }, '2027-01': { calls: 1, seconds: 60 } } }, '2026-12')) === '{"calls":4,"minutes":22,"since":"2026-12"}', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 }, '2027-01': { calls: 1, seconds: 60 } } }, '2026-12')));
+check('from a month with nothing yet: zero, since that month', JSON.stringify(usageTotals({ months: { '2026-11': { calls: 9, seconds: 900 } } }, '2027-01')) === '{"calls":0,"minutes":0,"since":"2027-01"}', '');
 check('totals of nothing', JSON.stringify(usageTotals({ months: {} })) === '{"calls":0,"minutes":0,"since":null}', '');
 initUsage(join(tmp, 'a.json'));
 check('read back at startup', usageSnapshot().months['2026-10']?.seconds === 2400, JSON.stringify(usageSnapshot()));

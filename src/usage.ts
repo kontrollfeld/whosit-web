@@ -103,11 +103,13 @@ export function participantLeft(room: object, remaining: number, endedAt = Date.
  * operator may choose to publish (`EUDI_USAGE_PUBLIC`). Sums only: per month would say more about
  * when the instance is busy than a counter needs.
  */
-export function usageTotals(d: UsageFile = data): { calls: number; minutes: number; since: string | null } {
-  const months = Object.keys(d.months).sort();
+export function usageTotals(d: UsageFile = data, from: string | null = null): { calls: number; minutes: number; since: string | null } {
+  // `from` (EUDI_USAGE_PUBLIC_SINCE): the published count starts there — earlier months stay in the
+  // file for the operator, they are only left out of what the website shows.
+  const months = Object.keys(d.months).sort().filter((m) => !from || m >= from);
   let calls = 0, seconds = 0;
   for (const m of months) { calls += d.months[m].calls; seconds += d.months[m].seconds; }
-  return { calls, minutes: Math.round(seconds / 60), since: months[0] ?? null };
+  return { calls, minutes: Math.round(seconds / 60), since: from ?? months[0] ?? null };
 }
 
 export function usageSnapshot(): UsageFile {
