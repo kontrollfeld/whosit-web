@@ -19,7 +19,9 @@
  *
  * WHERE IT GOES. `EUDI_USAGE_FILE` — on the persistent volume, rewritten atomically when a call
  * ends. Not served over HTTP: an instance's usage is between the operator and whoever runs it. A
- * hosted instance's file is read by the host (whosit-control's host script) from the data volume.
+ * hosted instance's file is read by the host from the data volume. An operator who WANTS to show
+ * how much the instance is used — a counter on its website — turns on `EUDI_USAGE_PUBLIC`: then
+ * `/usage/totals` answers with the sums over all months (`usageTotals`), nothing per month.
  * Unset, the numbers live in memory only and are logged once per call end — still useful to see,
  * and nothing is written anywhere the operator did not choose.
  *
@@ -94,6 +96,18 @@ export function participantLeft(room: object, remaining: number, endedAt = Date.
   data.months[m] = { calls: cur.calls + 1, seconds: cur.seconds + seconds };
   console.log(`[usage] call ended after ${seconds}s — ${m}: ${data.months[m].calls} calls, ${Math.round(data.months[m].seconds / 60)} min`);
   persist();
+}
+
+/**
+ * All months together: how many calls, how many minutes, and the first month counted — what an
+ * operator may choose to publish (`EUDI_USAGE_PUBLIC`). Sums only: per month would say more about
+ * when the instance is busy than a counter needs.
+ */
+export function usageTotals(d: UsageFile = data): { calls: number; minutes: number; since: string | null } {
+  const months = Object.keys(d.months).sort();
+  let calls = 0, seconds = 0;
+  for (const m of months) { calls += d.months[m].calls; seconds += d.months[m].seconds; }
+  return { calls, minutes: Math.round(seconds / 60), since: months[0] ?? null };
 }
 
 export function usageSnapshot(): UsageFile {

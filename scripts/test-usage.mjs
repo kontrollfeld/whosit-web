@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
-import { monthOf, initUsage, callStarted, participantLeft, usageSnapshot, serialize } from '../src/usage.ts';
+import { monthOf, initUsage, callStarted, participantLeft, usageSnapshot, serialize, usageTotals } from '../src/usage.ts';
 
 let failures = 0;
 function check(name, ok, detail) {
@@ -52,6 +52,8 @@ console.log('\nThe file: compact, nobody in it, survives a restart');
 const text = readFileSync(join(tmp, 'a.json'), 'utf8');
 check('one line in the fixed shape the host reads with sed', text === '{"months":{"2026-10":{"calls":2,"seconds":2400}}}\n', JSON.stringify(text));
 check('serialize sorts months', serialize({ months: { '2026-11': { calls: 1, seconds: 2 }, '2026-09': { calls: 3, seconds: 4 } } }) === '{"months":{"2026-09":{"calls":3,"seconds":4},"2026-11":{"calls":1,"seconds":2}}}\n', '');
+check('totals: sums over all months, the first month, minutes rounded', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 } } })) === '{"calls":8,"minutes":31,"since":"2026-09"}', JSON.stringify(usageTotals({ months: { '2026-12': { calls: 3, seconds: 1234 }, '2026-09': { calls: 5, seconds: 600 } } })));
+check('totals of nothing', JSON.stringify(usageTotals({ months: {} })) === '{"calls":0,"minutes":0,"since":null}', '');
 initUsage(join(tmp, 'a.json'));
 check('read back at startup', usageSnapshot().months['2026-10']?.seconds === 2400, JSON.stringify(usageSnapshot()));
 writeFileSync(join(tmp, 'kaputt.json'), '{nicht json');
@@ -128,6 +130,7 @@ try {
   check('no room id in the file', !roh.includes(room), roh);
   const oeffentlich = JSON.stringify(await (await fetch(`http://127.0.0.1:${PORT}/capabilities`)).json()) + JSON.stringify(await (await fetch(`http://127.0.0.1:${PORT}/health`)).json());
   check('not served over HTTP', !/months|seconds/.test(oeffentlich), oeffentlich.slice(0, 200));
+  check('no /usage/totals unless the operator publishes it', (await fetch(`http://127.0.0.1:${PORT}/usage/totals`)).status === 404, 'served');
 } catch (e) {
   console.error(`\n✗ Test failed: ${e.message}\n${log.join('')}`);
   failures++;

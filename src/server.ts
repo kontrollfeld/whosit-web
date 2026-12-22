@@ -53,7 +53,7 @@ assertPolicyOrExit();
 // simply never be requested, and nothing would point at the variable.
 assertNarrowOrExit();
 import { recordAudit, setAuditForwarder } from './audit';
-import { initUsage, callStarted, participantLeft } from './usage';
+import { initUsage, callStarted, participantLeft, usageTotals } from './usage';
 import { derivePseudonym, auditHash } from './pseudonym';
 import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit } from './host-gate';
 import { mintHostSession, hostSessionAdmits, hostSessionEntry } from './host-session';
@@ -1167,6 +1167,18 @@ function enabledFeatures(): Set<string> {
   for (const id of FEATURES_OFF.off) enabled.delete(id);
   return enabled;
 }
+/**
+ * The call counter's sums (./usage), for an operator who wants to show them on their website —
+ * `EUDI_USAGE_PUBLIC=on`. Off by default, and then this answers 404 like any unknown path: usage is
+ * between the operator and whoever runs the instance unless the operator says otherwise.
+ */
+const USAGE_PUBLIC = /^(1|on|true|yes)$/i.test((process.env.EUDI_USAGE_PUBLIC || '').trim());
+app.get('/usage/totals', publicCors, (_req, res, next) => {
+  if (!USAGE_PUBLIC) return next();
+  res.set('Cache-Control', 'public, max-age=60');
+  res.json(usageTotals());
+});
+
 app.get('/capabilities', publicCors, (_req, res) => {
   res.set('Cache-Control', 'no-store');
   // `edition` is the EFFECTIVE edition the client gates on (promo raises it to pro).
