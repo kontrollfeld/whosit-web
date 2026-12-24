@@ -479,6 +479,104 @@ export interface AfterCallPort {
   redeem(ticket: string): AfterCallFacts | null;
 }
 
+/**
+ * A function of a module that needs to HEAR the call — subtitles, for example. A call is
+ * end-to-end encrypted between the participants and the server hears nothing; this is the one
+ * deliberate exception, and the core keeps its rules (implementation: ../call-audio):
+ *
+ *  - Audio flows only while EVERY participant of the call has agreed, in the core's own dialog,
+ *    with the module's `consent` text. Somebody joins: it pauses at once until they agreed too.
+ *  - Each page sends its own microphone only, as speech (16 kHz mono), and nothing while muted.
+ *  - It is shown to everybody for as long as it runs, and anybody can end it with one press.
+ *  - Whoever withdraws their agreement ends it for all, and the module must delete what it has
+ *    (`close('withdrawn')`).
+ *  - The core stores no audio and logs none; what the module does with it is the module's to answer
+ *    for — `consent` has to say it.
+ */
+export interface CallAudioFunction {
+  /** Unique within the module. */
+  id: string;
+  /** Its name in the menu, the dialog and the indicator, e.g. "Untertitel". At most 40 characters. */
+  label: string;
+  /** What happens with what is said: where it goes, what comes of it, how long it is kept. Plain
+   *  text of at most 600 characters, shown before anybody agrees; empty or longer, and the function
+   *  is not offered. Read at every start and once more right before `open`, so that it can follow
+   *  the module's settings: whatever it says must be true for a run opened at that moment. */
+  consent: string | (() => string);
+  /** `label` and `consent` in other languages (key: ISO 639-1; both above are German). Agreeing
+   *  means understanding: without an entry the page shows the German text. */
+  translations?: Record<string, { label: string; consent: string }> | (() => Record<string, { label: string; consent: string }>);
+  /** Something remains after the call (a document, a file). The dialog says so, asks for the
+   *  name to appear there, and offers to withdraw and delete, not only to stop. */
+  keeps: boolean;
+  /** Who may start it: the host, or anybody in the call. Default: the host. A function only the
+   *  host may start ends when the host leaves. */
+  startBy?: 'host' | 'anyone' | (() => 'host' | 'anyone');
+  /** Languages (ISO 639-1) a participant can choose to read captions in, besides the spoken one.
+   *  Only for a function that sends captions. */
+  captionLanguages?: () => string[];
+  /** At most this many different languages at once in one call. Default 5. */
+  maxCaptionLanguages?: number;
+  /** Whether it can be started now (set up, switched on). Default: yes. */
+  available?(): boolean;
+  /** Everybody agreed. Throws when it cannot start; everybody is told. */
+  open(session: CallAudioSession): CallAudioSink | Promise<CallAudioSink>;
+}
+
+/** Someone who agreed. `id` is stable for this function's run and says nothing outside it. */
+export interface CallAudioSpeaker {
+  id: string;
+  role: 'host' | 'guest';
+  /** The name they gave for the document (`keeps`); otherwise the name shown in the call. May be
+   *  empty: an anonymous participant who gave none. */
+  name: string;
+  /** A wallet vouched for them in this call, and `name` is the name it gave — not another one they
+   *  typed. */
+  wallet: boolean;
+  /** When they agreed (epoch ms). */
+  agreedAt: number;
+}
+
+/** The core's side of a run. */
+export interface CallAudioSession {
+  /** Everybody who has agreed so far, including those who have left. While `open` is working:
+   *  those who had agreed when it was called. */
+  speakers(): CallAudioSpeaker[];
+  /** The caption languages chosen right now — `onLanguages` of the sink says when it changes. */
+  languages(): string[];
+  /** Show a line of text to everybody in the call; `translation` adds a language to a line sent
+   *  before and reaches those who chose it. */
+  caption(line: { speaker: string; line: number; text: string }): void;
+  translation(line: { speaker: string; line: number; texts: Record<string, string> }): void;
+  /** Give one participant a page of this instance, shown during and after the call (`label`, e.g.
+   *  "Notizen öffnen"). `key` goes into the address's fragment, which no server sees. */
+  link(speaker: string, link: { label: string; translations?: Record<string, string>; path: string; key: string }): void;
+  /** The function cannot go on; everybody is told. The sink gets `close('failed')`. */
+  fail(): void;
+}
+
+/** The module's side of a run. No call is made after `close` — but one: where something was kept
+ *  (`keeps`), `close('withdrawn')` can still follow an earlier `close`, for as long as the call
+ *  lasts. */
+export interface CallAudioSink {
+  /** Speech of one participant: 16 kHz, mono, signed 16 bit little endian. `at` is the time of its
+   *  end in ms since the run began — nothing arrives while somebody is muted or it is paused. */
+  audio(speaker: string, pcm: Buffer, at: number): void;
+  /** Somebody agreed later, or while `open` was still working, and is now part of it. */
+  joined?(speaker: CallAudioSpeaker): void;
+  /** Somebody left the call. */
+  left?(speaker: string): void;
+  onLanguages?(languages: string[]): void;
+  /**
+   * It is over. `ended`: the call ended; `stopped`: somebody stopped it, or a newcomer did not
+   * agree; `failed`: see CallAudioSession.fail; `withdrawn`: somebody took their agreement back —
+   * now, or after it had already been closed for another reason: everything this run produced has to
+   * be deleted, including what was linked. Throw or reject when that did not work: people are told
+   * that it is deleted only once this is done, and it can be called again.
+   */
+  close(reason: 'ended' | 'stopped' | 'failed' | 'withdrawn'): void | Promise<void>;
+}
+
 /** What a module's routes get from the core. */
 export interface ModuleContext {
   presentations: PresentationPort;
@@ -537,6 +635,8 @@ export interface Extensions {
   hostSignIn?: HostSignInLink;
   /** A page after the call (see AfterCallPage, AfterCallPort). Optional. */
   afterCall?: AfterCallPage;
+  /** Functions that need to hear the call (see CallAudioFunction). Optional. */
+  callAudio?: CallAudioFunction[];
   /** The catalog of further credentials a host may request (../credential-catalog) — only a
    *  module provides one (@whosit/nachweise); entries are validated on every read. */
   credentialCatalog?: () => unknown[];

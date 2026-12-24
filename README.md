@@ -1063,6 +1063,22 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   had a call, one answer each. Tickets live in memory for a day. One module's page at a time;
   only that module may use the tickets, while its feature is on. `/capabilities` names the page
   (`afterCall`). Tested in `test:after-call`.
+- **Functions that hear the call** (`callAudio` in what `register()` returns, since 2026-12-24):
+  captions, or anything else that turns speech into something on the server. A call stays end to
+  end: the browsers send their microphone's sound to the instance *in addition*, only while such a
+  function runs, and only after everybody in the call agreed to the module's own consent text. A
+  muted microphone sends nothing; a person who joins pauses it until they agreed too; anybody can
+  end it for everybody. Where something is kept, whoever agreed can withdraw for as long as the
+  call lasts, also after it was stopped. Consent holds for the words that were shown: if the
+  module's text changes meanwhile, it is refused and asked again. That everything is deleted is
+  said once the module has done it; if it could not, that is said instead. Everybody sees that it runs,
+  and the security line of the call says that sound also goes to the server. The core hands the
+  module 16 kHz mono PCM per participant, in memory, and writes nothing to disk; the module can
+  send captions and their translations back and give each participant a link of their own to a
+  result (`CallAudioFunction` and `CallAudioSession` in `src/core/ports.ts`). No such function in
+  a text chat, in person, or with a client that does not know it — there it does not start.
+  `/capabilities` names what is offered (`callAudio`). The core itself ships none. Tested in
+  `test:call-audio`.
 - **Further credentials** (`credentialCatalog` in what `register()` returns, since 2026-11-02):
   requesting a driving licence or a membership in a call is no longer the core's — the
   `in-call-credentials` capability is declared by the module that brings the catalog

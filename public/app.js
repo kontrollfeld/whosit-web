@@ -75,6 +75,7 @@ let hostSignInLinks = [];
 /** A module's page after the call (capabilities `afterCall.path`), and this call's ticket for it
  *  (from `ready`). Both needed; shown only after a call that was held. */
 let afterCallPath = null;
+let callAudioOffers = []; // /capabilities `callAudio`: functions of a module that hear the call (see callAudioUi)
 let afterCallTicket = null;
 // The host's sign-in for this tab, on an instance with a host list (src/host-session.ts): kept in
 // sessionStorage — gone when the tab closes, never a cookie. Storage that refuses (private mode,
@@ -144,6 +145,7 @@ async function refreshCaps() {
       verifierOff = j.verifier === 'none';
       if (j.relyingParty && typeof j.relyingParty === 'object') rpDisclosure = j.relyingParty;
       actionsOffered = j.actions === true;
+      callAudioOffers = Array.isArray(j.callAudio) ? j.callAudio.filter((f) => f && typeof f.key === 'string' && typeof f.label === 'string' && typeof f.text === 'string') : [];
       const ac = j.afterCall && typeof j.afterCall.path === 'string' ? j.afterCall.path : '';
       afterCallPath = ac.startsWith('/') && !ac.startsWith('//') ? ac : null;
     }
@@ -154,6 +156,7 @@ async function refreshCaps() {
   applyPolicyTexts();
   applyRelyingPartyDisclosure();
   applyOperatorUi();
+  applyCallAudioOffers();
   refreshCredCatalog(); // credential catalog — no-op when none is configured
 }
 /**
@@ -1548,6 +1551,53 @@ function onServer(type, fn) {
   return () => serverListeners.get(type).delete(fn);
 }
 
+// ---- functions that hear the call ----
+// Subtitles of a module, for example (src/call-audio.ts): everything about them — the question to
+// everybody, the sign that it runs, the microphone — is in call-audio.js, loaded only when the
+// instance offers one or somebody starts one.
+/** Said in `join`: a page that cannot send its microphone must not count as having agreed. */
+const CAN_SEND_AUDIO = !!(window.AudioWorkletNode && window.AudioContext && 'audioWorklet' in AudioContext.prototype);
+let callAudio = null;
+let callAudioLoading = null;
+function callAudioUi() {
+  if (!callAudioLoading) {
+    callAudioLoading = import('./call-audio.js').then((m) => {
+      callAudio = m.createCallAudio({
+        t, locale: () => i18nLocale, send: wsSend,
+        // Behind by more than two seconds: drop rather than delay everything else on this socket.
+        sendAudio: (buf) => { if (ws && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 64000) ws.send(buf); },
+        stream: () => localStream, muted: () => micMuted, audioContext: getAudioCtx,
+        peerName, myPeerId: () => myPeerId, myName: () => (myName ? titleCase(myName) : ''),
+        apiUrl, note: (text) => { if (text) addChat('System', text); }, refreshOffers: refreshCaps,
+      });
+      return callAudio;
+    });
+    callAudioLoading.catch((e) => { callAudioLoading = null; console.warn('call-audio failed to load:', e && e.message); });
+  }
+  return callAudioLoading;
+}
+for (const [type, fn] of [['audio-state', 'onState'], ['caption', 'onCaption'], ['audio-ended', 'onEnded'], ['audio-error', 'onError']]) {
+  onServer(type, (m) => {
+    // The head says "Ende-zu-Ende verschlüsselt" — not while the audio goes to a server as well.
+    if (type === 'audio-state') document.body.classList.toggle('call-heard', (m.runs || []).some((r) => r.state === 'running'));
+    // Nothing runs and nothing did: no need to load anything for that.
+    if (type === 'audio-state' && !callAudioLoading && !m.runs?.length && !m.links?.length && !m.past?.length) return;
+    callAudioUi().then((ui) => ui[fn](m)).catch(() => {});
+  });
+}
+/** What this person could start now. */
+function callAudioStartable() {
+  if (!callStarted || ended || !peers.size || (mode !== 'video' && mode !== 'audio')) return [];
+  const active = callAudio ? callAudio.active() : [];
+  return callAudioOffers.filter((f) => (f.startBy === 'anyone' || isHost()) && !active.includes(f.key));
+}
+function applyCallAudioOffers() {
+  // "Niemand hört mit" stays true until everybody agrees to something else — said right there.
+  $('strength-heard').hidden = !callAudioOffers.length;
+  if (callAudioOffers.length) callAudioUi().catch(() => {});
+  updateActionButton();
+}
+
 // ---- channel binding ----
 // The DTLS fingerprint has to be fixed BEFORE the wallet request, otherwise it cannot be signed
 // along with it. Normally it only comes into being with the SDP offer — so we bring the
@@ -1718,7 +1768,7 @@ function roomArrival() {
 }
 async function sendJoin() {
   await ensureLocalCertificate();
-  wsSend({ type: 'join', roomId, clientId, wantAuth: soloMode, dtlsFingerprint: localFingerprint || undefined, inv: inviteToken || undefined, arrival: roomArrival(), modes: PAGE_MODES, protocol: PAGE_PROTOCOL, hostSession: hostSessionGet() });
+  wsSend({ type: 'join', roomId, clientId, wantAuth: soloMode, dtlsFingerprint: localFingerprint || undefined, inv: inviteToken || undefined, arrival: roomArrival(), modes: PAGE_MODES, protocol: PAGE_PROTOCOL, hostSession: hostSessionGet(), callAudio: CAN_SEND_AUDIO });
 }
 
 /** The seat went to another tab or window: end here, and never reconnect from this one. */
@@ -3605,13 +3655,14 @@ let activeActionRun = null;
 const ACTION_ATTR_LABEL = { given_name: 'Vorname', family_name: 'Nachname', birth_date: 'Geburtsdatum', address: 'Anschrift', nationality: 'Staatsangehörigkeit', age_over_18: 'Über 18 Jahre', issuing_country: 'Ausstellungsstaat', pid_all: 'Alle Angaben der PID' };
 
 function updateActionButton() {
-  const on = isHost() && callStarted && !ended && actionsOffered && peers.size > 0;
+  const on = (isHost() && callStarted && !ended && actionsOffered && peers.size > 0) || (callAudioOffers.length > 0 && (callAudioStartable().length > 0 || !!(callAudio && callAudio.active().length)));
   aktionBtn.hidden = !on;
   if (!on) aktionPanel.hidden = true;
 }
 aktionBtn.addEventListener('click', () => {
   if (!aktionPanel.hidden) { aktionPanel.hidden = true; return; }
   aktionPanel.innerHTML = '';
+  if (!isHost() || !actionsOffered) { aktionPanel.hidden = false; showActionPanel([]); return; }
   const wait = document.createElement('p'); wait.className = 'hint'; wait.textContent = t('Wird geladen …');
   aktionPanel.appendChild(wait);
   aktionPanel.hidden = false;
@@ -3624,6 +3675,21 @@ document.addEventListener('click', (e) => {
 function showActionPanel(items) {
   if (aktionPanel.hidden) return;
   aktionPanel.innerHTML = '';
+  const heard = callAudioStartable();
+  if (heard.length) {
+    const head = document.createElement('p'); head.className = 'aktion-gruppe'; head.textContent = t('Für alle im Gespräch');
+    aktionPanel.appendChild(head);
+  }
+  for (const f of heard) {
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'credreq-item';
+    btn.textContent = callAudio ? callAudio.label(f) : f.label;
+    btn.addEventListener('click', () => {
+      aktionPanel.hidden = true;
+      callAudioUi().then((ui) => ui.start(f)).catch(() => {});
+    });
+    aktionPanel.appendChild(btn);
+  }
   const peerList = [...peers.entries()];
   for (const it of items) {
     const head = document.createElement('p'); head.className = 'aktion-gruppe'; head.textContent = it.label;
@@ -3642,7 +3708,7 @@ function showActionPanel(items) {
       }
     }
   }
-  if (!items.length) {
+  if (!items.length && !heard.length) {
     const none = document.createElement('p'); none.className = 'hint';
     none.textContent = t('Gerade keine Aktionen verfügbar (zum Beispiel noch kein Formular freigegeben).');
     aktionPanel.appendChild(none);
@@ -3938,6 +4004,8 @@ function showEnded(message) {
     // otherwise the sentence stood there twice.
     setStatus(/Fenster kannst du schließen/.test(message) ? t(message) : t(message) + ' ' + t('Du kannst dieses Fenster jetzt schließen.'));
   }
+  if (callAudio) callAudio.callEnded($('call-audio-links'));
+  document.body.classList.remove('call-heard');
   syncMediaCheck();
   postToParent('ended', {});
 }
@@ -4744,7 +4812,7 @@ function initCallHead() {
       status.title = t('Geprüfte Angaben');
       const tm = document.createElement('span'); tm.className = 'ch-time'; tm.textContent = clock();
       const lk = document.createElement('span'); lk.className = 'ch-lock';
-      lk.textContent = document.body.classList.contains('link-shaky') ? t('Verbindung stockt …') : t('Ende-zu-Ende verschlüsselt');
+      lk.textContent = document.body.classList.contains('link-shaky') ? t('Verbindung stockt …') : document.body.classList.contains('call-heard') ? t('Ton geht auch an den Server') : t('Ende-zu-Ende verschlüsselt');
       sub.append(tm, lk);
       const open = document.body.classList.contains('trust-open');
       status.setAttribute('aria-expanded', String(open));

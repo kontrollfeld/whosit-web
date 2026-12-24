@@ -74,6 +74,7 @@ import type { Extensions, ModuleContext, SignalingPlugin, VerificationEvent, Ver
 import { presentationPort, handlePresentationWebhook } from './presentations';
 import { createRun, runById, runsOf, endRun, panelPath, redeem as redeemRun, finish as finishRun, sweepRuns, type ActionRun } from './call-actions';
 import { ticketFor, callLeft, checkTicket, redeemTicket, sweepTickets } from './after-call';
+import { createCallAudio, describeAll as describeCallAudio } from './call-audio';
 import { catalogEntry, publicCatalog, publicEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, claimKey, loadCatalog, credentialTypes, setCatalogSource, catalogConfigId } from './credential-catalog';
 import { createRequest, requestBySession, requestById, hasPending, openRequestsInvolving, finishRequest, isFinished, type CredentialRequest } from './credential-requests';
 import { purgeVerifierSession } from './verifier-session';
@@ -973,6 +974,30 @@ function afterCallModule(): NonNullable<Extensions['modules']>[number] | undefin
 function afterCallField(room: Room, p: Participant): { afterCall?: string } {
   return afterCallModule() ? { afterCall: ticketFor(room, p) } : {};
 }
+/** Functions of loaded modules that hear the call (ports `CallAudioFunction`), by `<module>/<id>` —
+ *  while the module's feature is on and the module says it can run. */
+function callAudioFunctions(): Map<string, import('./core/ports').CallAudioFunction> {
+  const on = enabledFeatures();
+  const out = new Map<string, import('./core/ports').CallAudioFunction>();
+  for (const m of ext.modules ?? []) {
+    if (!m.callAudio?.length || !m.features.some((f) => on.has(f.id))) continue;
+    for (const f of m.callAudio) {
+      try { if (f.available && !f.available()) continue; } catch { continue; }
+      out.set(`${m.id}/${f.id}`, f);
+    }
+  }
+  return out;
+}
+const callAudio = createCallAudio({
+  functions: callAudioFunctions,
+  // By the links alone, not by `confirmed`: that can be taken back while the connection stays.
+  inCall: (room) => room.participants.filter((p) => room.participants.some((q) => q !== p && isLinked(room, p, q))),
+  atGate: (p) => !(p.verified && p.confirmed),
+  send: (p, msg) => send(p.ws, msg),
+  displayName: fullName,
+  hasWallet: (p) => p.claims !== undefined && Object.keys(p.claims).length > 0,
+  log: (room, line) => console.log(`[call-audio] ${line} room=${auditHash('room', room.id)}`),
+});
 function hostSignInLinks(): import('./core/ports').HostSignInLink[] {
   const on = enabledFeatures();
   return (ext.modules ?? []).filter((m) => m.hostSignIn && m.features.some((f) => on.has(f.id))).map((m) => m.hostSignIn!);
@@ -1001,6 +1026,12 @@ function moduleRouter(mod: NonNullable<Extensions['modules']>[number]): express.
     moduleRouters.set(mod.id, r);
   }
   return r;
+}
+/** Routes are set up with the first request to them. A module that hears the call cannot wait for
+ *  one: what people agree to comes from the settings it reads there. */
+function beginCallAudioModules(): void {
+  const on = enabledFeatures();
+  for (const m of ext.modules ?? []) if (m.callAudio?.length && m.routes && m.features.some((f) => on.has(f.id))) moduleRouter(m);
 }
 app.use((req, res, next) => {
   const [, first, second] = req.path.split('/');
@@ -1206,6 +1237,9 @@ app.get('/capabilities', publicCors, (_req, res) => {
     // Whether a host can start actions in a call (./call-actions) — the client shows "Aktionen"
     // only then. What they are is asked in the call (they depend on the module's state).
     actions: callActions().length > 0,
+    // Functions that hear the call once everybody in it agreed (./call-audio): what a page may
+    // offer to start, and by whom. Empty: nothing on this instance ever hears a call.
+    callAudio: describeCallAudio(callAudioFunctions()),
     // 'none' = no wallet verification on this instance (EUDI_VERIFIER=none): the client fixes
     // both sides to anonymous and shows a permanent "test mode" banner. Enforced here, not there.
     verifier: VERIFIER_OFF ? 'none' : 'eudiplo',
@@ -1845,6 +1879,7 @@ function broadcastStatus(room: Room): void {
       peers,
     });
   }
+  callAudio.sync(room);
 }
 
 // The gate: connect only once ALL present participants (≥2) have presented whatever
@@ -1873,7 +1908,9 @@ function maybeConnect(room: Room): void {
       away: peer.graceTimer !== undefined,
     }));
     send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
+    callAudio.resend(room, p);
   }
+  callAudio.sync(room);
   callStarted(room);
   if (!readyFired.has(room)) {
     readyFired.add(room);
@@ -1917,7 +1954,9 @@ function maybeConnectOpen(room: Room): void {
       initiator: p.peerId < peer.peerId,
     }));
     send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
+    callAudio.resend(room, p);
   }
+  callAudio.sync(room);
   callStarted(room);
   if (!readyFired.has(room)) {
     readyFired.add(room);
@@ -2025,6 +2064,9 @@ wss.on('connection', (ws, request) => {
   let tokens = 40;
   const refill = setInterval(() => { tokens = Math.min(40, tokens + 20); }, 1000);
   ws.on('close', () => clearInterval(refill));
+  /** The same for binary frames, which come ten a second while a function hears the call. */
+  const FRAMES_PER_S = 50, MAX_FRAMES = 200;
+  let frames = MAX_FRAMES, framesAt = Date.now();
 
   const onMessage = async (raw: RawData) => {
     if (tokens <= 0) return; // over budget → silently drop
@@ -2050,7 +2092,7 @@ wss.on('connection', (ws, request) => {
         return;
       }
       const arrival = msg.arrival === 'creator' || msg.arrival === 'invited' ? msg.arrival : undefined;
-      await handleJoin(ws, String(msg.roomId || ''), String(msg.clientId || ''), msg.wantAuth === true, origin, msg.dtlsFingerprint, msg.inv, arrival, msg.modes, msg.protocol, msg.hostSession);
+      await handleJoin(ws, String(msg.roomId || ''), String(msg.clientId || ''), msg.wantAuth === true, origin, msg.dtlsFingerprint, msg.inv, arrival, msg.modes, msg.protocol, msg.hostSession, msg.callAudio === true);
       return;
     }
 
@@ -2209,6 +2251,7 @@ wss.on('connection', (ws, request) => {
         attrs: attrsFor(hit.room, hit.participant),
       });
       for (const peer of ext.roomStore.peersOf(hit.room, hit.participant)) send(peer.ws, { type: 'declined' });
+      callAudio.sync(hit.room);
       firePlugins((p) => p.onHangup?.({ roomId: hit.room.id, role: hit.participant.role, clientId: hit.participant.clientId, reason: 'decline' }));
       return;
     }
@@ -2406,6 +2449,13 @@ wss.on('connection', (ws, request) => {
       return;
     }
 
+    // A function that hears the call: starting it, agreeing, ending it (./call-audio).
+    if (msg.type.startsWith('audio-')) {
+      const hit = ext.roomStore.findByWs(ws);
+      if (hit) callAudio.message(hit.room, hit.participant, msg);
+      return;
+    }
+
     // Relay SDP/ICE to the ADDRESSED peer (`to` = peerId); the reply carries `from` so
     // the receiver knows which mesh link it belongs to. The server never inspects SDP.
     if (msg.type === 'offer' || msg.type === 'answer' || msg.type === 'ice') {
@@ -2467,6 +2517,7 @@ wss.on('connection', (ws, request) => {
       endRunsOf(participant);
       ext.roomStore.remove(room, participant);
       participantLeft(room, room.participants.length);
+      callAudio.sync(room);
       // A group call goes on without them: the others need the new state — who is still there,
       // and that a seat is free again (roomFull), or the host's invitation card stays away. A call
       // for two simply ends with the hangup above.
@@ -2476,7 +2527,20 @@ wss.on('connection', (ws, request) => {
   // Never let one message take the process down: an async handler that throws is an unhandled
   // rejection, and Node ends the process on it — every call on the instance with it. Until
   // 2026-11-05 a single frame `null` did exactly that (msg.type on null).
-  ws.on('message', (raw) => {
+  ws.on('message', (raw, isBinary) => {
+    // The only binary frames there are: a page's own microphone, while everybody agreed that a
+    // function hears the call. Its budget is in bytes (./call-audio); here only their number is
+    // limited (a page sends ten a second), before anything is looked up for one.
+    if (isBinary) {
+      const at = Date.now();
+      frames = Math.min(MAX_FRAMES, frames + ((at - framesAt) / 1000) * FRAMES_PER_S);
+      framesAt = at;
+      if (frames < 1) return;
+      frames--;
+      const hit = Buffer.isBuffer(raw) ? ext.roomStore.findByWs(ws) : undefined;
+      if (hit) callAudio.accept(hit.room, hit.participant, raw as Buffer);
+      return;
+    }
     onMessage(raw).catch((e) => console.error('[ws] message handler failed:', e instanceof Error ? e.message : e));
   });
 
@@ -2559,12 +2623,13 @@ function leaveRoom(room: Room, participant: Participant, closedAt = Date.now()):
   participant.verifierSessionId = undefined;
   ext.roomStore.remove(room, participant);
   participantLeft(room, room.participants.length, closedAt);
+  callAudio.sync(room);
   for (const peer of peers) send(peer.ws, { type: 'peer-left', from: participant.peerId });
   if (peers.length) broadcastStatus(room);
   firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'left' }));
 }
 
-async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantAuth = false, origin = PUBLIC_URL, dtlsFingerprint?: unknown, inviteTok?: unknown, arrival?: 'creator' | 'invited', modes?: unknown, protocol?: unknown, hostSession?: unknown): Promise<void> {
+async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantAuth = false, origin = PUBLIC_URL, dtlsFingerprint?: unknown, inviteTok?: unknown, arrival?: 'creator' | 'invited', modes?: unknown, protocol?: unknown, hostSession?: unknown, canSendAudio = false): Promise<void> {
   if (!roomId) {
     send(ws, { type: 'error', message: 'missing roomId' });
     return;
@@ -2699,7 +2764,9 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
   if (result.reclaimed) {
     console.log(`[invite] ${participant.role} reclaimed their seat via the invitation room=${roomId.slice(0, 8)}`);
     endSeatAuthority(participant);
+    callAudio.vacate(room, participant);
   }
+  callAudio.setCapable(participant, canSendAudio);
   if (invite) {
     // First join into this room: adopt the agreed scope and pin it.
     if (!room.configPinned) {
@@ -2813,6 +2880,7 @@ loadExtensions().then((resolved) => {
   if (enabledFeatures().has('in-call-credentials')) loadCatalog();
   // Call minutes, from the file of earlier runs (./usage).
   initUsage();
+  beginCallAudioModules();
   // Check the configuration BEFORE the port is open. An incompletely configured instance
   // should not fail first at the initial wallet check in production — there the error is a 401
   // from EUDIPLO and nobody knows which value was missing. Names variables only, never values

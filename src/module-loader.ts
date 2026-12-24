@@ -234,7 +234,8 @@ export async function loadExtensions(): Promise<Extensions> {
 
     const loaded: LoadedModule = { ...m, spec: r.spec, clientAssetsDir: ext?.clientAssetsDir, routes: typeof ext?.routes === 'function' ? ext.routes : undefined,
       actions: Array.isArray(ext?.actions) ? ext.actions.filter((a) => a && typeof a.id === 'string' && typeof a.choices === 'function' && typeof a.path === 'function') : undefined,
-      hostSignIn: hostSignInLink(m.id, ext?.hostSignIn), afterCall: afterCallPage(m.id, ext?.afterCall) };
+      hostSignIn: hostSignInLink(m.id, ext?.hostSignIn), afterCall: afterCallPage(m.id, ext?.afterCall),
+      callAudio: callAudioFunctions(m.id, ext?.callAudio) };
     // One page after a call: a second would stand under the first and ask the same person twice.
     const first = loaded.afterCall && merged.modules!.find((x) => x.afterCall);
     if (first) {
@@ -247,7 +248,8 @@ export async function loadExtensions(): Promise<Extensions> {
       + (loaded.routes ? ', with routes' : '')
       + (loaded.actions?.length ? `, actions [${loaded.actions.map((a) => a.id).join(', ')}]` : '')
       + (loaded.hostSignIn ? `, host sign-in "${loaded.hostSignIn.label}"` : '')
-      + (loaded.afterCall ? `, page after the call ${loaded.afterCall.path}` : ''));
+      + (loaded.afterCall ? `, page after the call ${loaded.afterCall.path}` : '')
+      + (loaded.callAudio?.length ? `, hears the call for [${loaded.callAudio.map((f) => f.id).join(', ')}]` : ''));
   }
 
   if (problems.length) configurationError(problems);
@@ -267,6 +269,20 @@ function afterCallPage(id: string, raw: unknown): import('./core/ports').AfterCa
     return undefined;
   }
   return { path: p };
+}
+
+/** A module's functions that hear the call (ports `CallAudioFunction`), checked: without a name and
+ *  a consent text there is nothing anybody could agree to. */
+function callAudioFunctions(id: string, raw: unknown): import('./core/ports').CallAudioFunction[] | undefined {
+  if (raw === undefined) return undefined;
+  const ok = (Array.isArray(raw) ? raw : []).filter((f) => f && typeof f.id === 'string' && /^[a-z0-9-]{1,40}$/.test(f.id)
+    && typeof f.label === 'string' && f.label.trim() && f.label.length <= 40
+    && (typeof f.consent === 'function' || (typeof f.consent === 'string' && f.consent.trim()))
+    && typeof f.keeps === 'boolean' && typeof f.open === 'function');
+  if (!Array.isArray(raw) || ok.length !== raw.length) {
+    console.warn(`[modules] "${id}": callAudio partly or wholly ignored (id, label of at most 40 characters, consent, keeps and open expected)`);
+  }
+  return ok.length ? ok : undefined;
 }
 
 /**
