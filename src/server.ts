@@ -28,7 +28,7 @@ import { readPrivacy, renderPrivacy, type PrivacyFacts } from './privacy-notice'
 import { createVerifierOffer, confirmedPresentation, extractNames, ensureVerifierConfig, verifierConfigId, isVerificationSuccess, failureLogSuffix, verifierTenantId, isDefaultVerifierTenant, verifierHost, verifierGet, registeredPidConfigIds } from './eudiplo';
 import { refreshVerifierStatus, type StatusSources } from './verifier-status';
 
-import { relyingParty, relyingPartyWarning } from './relying-party';
+import { relyingParty, relyingPartyWarning, testInstance } from './relying-party';
 
 /** This instance's brand — null when unbranded, in which case all branding is a no-op. */
 const BRANDING = readBranding();
@@ -36,6 +36,8 @@ const OPERATOR = readOperatorPages();
 /** Who the wallet will show as asking, against whose name the page carries (see
  *  ./relying-party). Computed once: both inputs are environment variables. */
 const RELYING_PARTY = relyingParty(BRANDING?.name);
+/** Null unless the operator marked this instance as a test (EUDI_TEST_INSTANCE). */
+const TEST_INSTANCE = testInstance(RELYING_PARTY);
 import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, pidConfigId as configId, type SemanticAttr, type CredentialProfile } from './credential-profiles';
 import { buildTransactionData, bindingSupported, bindingEnabled, normalizeFingerprint, sdpMatchesBinding, type TransactionDataEntry } from './channel-binding';
 import {
@@ -1258,6 +1260,8 @@ app.get('/capabilities', publicCors, (_req, res) => {
     // ./relying-party). The client states it above the QR code. Always present, so a client
     // never has to guess from the absence of a field whether disclosure applies.
     relyingParty: RELYING_PARTY,
+    // Set when the operator marked this instance as a test: the client shows a permanent banner.
+    testInstance: TEST_INSTANCE,
     // Which operator pages this instance actually has (see ./operator-pages). The footer links
     // them only when they exist: a "Presse" link that 404s is worse than no link, and a
     // self-hoster who has not written a press page must not appear to have one. Resolved live,
@@ -2908,6 +2912,7 @@ loadExtensions().then((resolved) => {
       const w = relyingPartyWarning(RELYING_PARTY);
       if (w) console.log(w);
     }
+    if (TEST_INSTANCE) console.log('Test instance (EUDI_TEST_INSTANCE)');
     // A narrowed instance asks for less than its registration permits. Report both, because
     // "which attributes does this instance request" is the first question in any data
     // protection review and the answer is now in two places.

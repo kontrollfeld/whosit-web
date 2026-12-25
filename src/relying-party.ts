@@ -74,6 +74,36 @@ export function relyingParty(
   return { name, onBehalfOf: disclose ? brand : null, disclose };
 }
 
+/** What a page that belongs to a test instance has to say, besides that it is one. */
+export interface TestInstance {
+  /** The brand no registration of its own is set up for here, or null when that does not apply. */
+  registrationMissing: string | null;
+}
+
+/**
+ * Is this instance a test, and what follows from it? Null when it is not.
+ *
+ *   EUDI_TEST_INSTANCE=true          the operator says: this is for trying things out.
+ *   EUDI_TEST_INSTANCE=unregistered  the same, and the brand has no registration of its own yet:
+ *                                    the ID request runs under somebody else's.
+ *
+ * Why the page says it all the time: a test instance looks exactly like a live one, down to the
+ * name in its header. Whoever is invited to one should know before they reach for their wallet,
+ * and nobody should take it for the finished service.
+ *
+ * Whether the brand is registered is stated by the operator, not worked out here. Two different
+ * names do not prove it (a registered company may run a service under another name), and neither
+ * does the tenant. Where the page has nothing to disclose, nothing is claimed either.
+ */
+export function testInstance(
+  d: RelyingPartyDisclosure,
+  env: NodeJS.ProcessEnv = process.env,
+): TestInstance | null {
+  const value = (env.EUDI_TEST_INSTANCE || '').trim().toLowerCase();
+  if (!/^(1|true|yes|unregistered)$/.test(value)) return null;
+  return { registrationMissing: value === 'unregistered' ? d.onBehalfOf : null };
+}
+
 /**
  * The startup line. A warning, not an abort: the instance is not unsafe, it is under-described,
  * and the client already says so in the blunter of its two wordings. Aborting would take a

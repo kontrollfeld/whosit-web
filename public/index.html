@@ -33,6 +33,13 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6l-5 9a3 3 0 0 0 2.6 4.5h10.8A3 3 0 0 0 20 17l-5-9V2"/><path d="M8 2h8"/><path d="M7 15h10"/></svg>
       <span data-i18n-html><strong>Testbetrieb ohne Ausweisprüfung.</strong> Niemand in diesem Anruf ist per EUDI-Wallet verifiziert — Namen und Angaben werden nicht geprüft.</span>
     </div>
+    <!-- EUDI_TEST_INSTANCE: the operator marked this instance as a test. Unlike the banner above,
+         wallets ARE asked here. Permanent too, and it says under whose registration they are asked.
+         Filled by app.js applyTestInstance from /capabilities. -->
+    <div id="testinstance-banner" class="testmode-banner" role="status" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v6l-5 9a3 3 0 0 0 2.6 4.5h10.8A3 3 0 0 0 20 17l-5-9V2"/><path d="M8 2h8"/><path d="M7 15h10"/></svg>
+      <span><strong data-i18n>Testumgebung.</strong> <span id="testinstance-text"></span></span>
+    </div>
     <!-- The call's head (since 2026-11-14): stays at the top while the page scrolls, from the
          first step of a call to its end. The logo with its ring as the progress, the "Töne" switch,
          where the call stands, and the one thing to do next — a copy of the page's own button, which

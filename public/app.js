@@ -97,6 +97,8 @@ function hostSessionClear() {
  * disclose, and a failed /capabilities fetch must not invent an accusation.
  */
 let rpDisclosure = { name: null, onBehalfOf: null, disclose: false };
+/** The operator marked this instance as a test (/capabilities `testInstance`); null when not. */
+let testInstance = null;
 function capOn(id) { return caps.has(id); }
 function applyCapabilities() {
   // "With an appointment" needs only ONE of the two: the signed invitation (`planned-invites`,
@@ -144,6 +146,7 @@ async function refreshCaps() {
       hostSignInLinks = Array.isArray(j.hostSignIn) ? j.hostSignIn.filter((x) => x && typeof x.label === 'string' && typeof x.path === 'string' && x.path.startsWith('/') && !x.path.startsWith('//')) : [];
       verifierOff = j.verifier === 'none';
       if (j.relyingParty && typeof j.relyingParty === 'object') rpDisclosure = j.relyingParty;
+      testInstance = j.testInstance && typeof j.testInstance === 'object' ? j.testInstance : null;
       actionsOffered = j.actions === true;
       callAudioOffers = Array.isArray(j.callAudio) ? j.callAudio.filter((f) => f && typeof f.key === 'string' && typeof f.label === 'string' && typeof f.text === 'string') : [];
       const ac = j.afterCall && typeof j.afterCall.path === 'string' ? j.afterCall.path : '';
@@ -156,6 +159,7 @@ async function refreshCaps() {
   applyPolicyTexts();
   applyRelyingPartyDisclosure();
   applyOperatorUi();
+  i18nReady.then(applyTestInstance); // after the operator's wording is in
   applyCallAudioOffers();
   refreshCredCatalog(); // credential catalog — no-op when none is configured
 }
@@ -173,6 +177,13 @@ function applyOperatorUi() {
     else { const c = currentAttrs(); updatePreview(c.requestedAttrs, c.disclosedAttrs); }
   });
 }
+/** The sentence naming who asks, or '' when the page has nothing to disclose. */
+function relyingPartySentence() {
+  if (!rpDisclosure || rpDisclosure.disclose !== true || !rpDisclosure.onBehalfOf) return '';
+  return rpDisclosure.name
+    ? t('Die Ausweisabfrage stellt {rp} im Auftrag von {brand}.', { rp: rpDisclosure.name, brand: rpDisclosure.onBehalfOf })
+    : t('Die Ausweisabfrage stellt nicht {brand}, sondern der Betreiber dieser Instanz.', { brand: rpDisclosure.onBehalfOf });
+}
 /**
  * State who is actually asking, before the wallet opens.
  *
@@ -189,12 +200,22 @@ function applyOperatorUi() {
 function applyRelyingPartyDisclosure() {
   const el = document.getElementById('rp-disclosure');
   if (!el) return;
-  const show = rpDisclosure && rpDisclosure.disclose === true && rpDisclosure.onBehalfOf;
-  el.hidden = !show;
-  if (!show) { el.textContent = ''; return; }
-  el.textContent = rpDisclosure.name
-    ? t('Die Ausweisabfrage stellt {rp} im Auftrag von {brand}.', { rp: rpDisclosure.name, brand: rpDisclosure.onBehalfOf })
-    : t('Die Ausweisabfrage stellt nicht {brand}, sondern der Betreiber dieser Instanz.', { brand: rpDisclosure.onBehalfOf });
+  el.textContent = relyingPartySentence();
+  el.hidden = !el.textContent;
+}
+/**
+ * The banner of a test instance, for host and guest, before and during the call. Not on an
+ * instance without a verifier: that one already says that nothing is checked at all.
+ */
+function applyTestInstance() {
+  const banner = document.getElementById('testinstance-banner');
+  if (!banner) return;
+  banner.hidden = !testInstance || verifierOff;
+  const missing = testInstance && testInstance.registrationMissing;
+  document.getElementById('testinstance-text').textContent = [
+    relyingPartySentence() || t('Diese Instanz ist zum Ausprobieren da.'),
+    missing ? t('Für {brand} ist noch keine eigene Registrierung hinterlegt.', { brand: missing }) : '',
+  ].filter(Boolean).join(' ');
 }
 
 // Fill the compliance note and the purpose-binding line from the server's policy, so the

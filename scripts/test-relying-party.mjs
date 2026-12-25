@@ -81,6 +81,32 @@ for (const v of ['EUDI_RP_DISCLOSE', 'EUDI_RP_HIDE', 'EUDI_FEATURES_OFF']) {
   check(`${v} does not suppress it`, off.disclose === true, `${v}: ${JSON.stringify(off)}`);
 }
 
+console.log('\nA test instance says that it is one');
+/** testInstance() for one environment, in its own process like rp(). */
+function test(env, brand) {
+  const code = `
+    import { relyingParty, testInstance } from './src/relying-party';
+    console.log(JSON.stringify(testInstance(relyingParty(${JSON.stringify(brand ?? null)} ?? undefined))));
+  `;
+  const r = spawnSync('npx', ['tsx', '-e', code], { env: { ...process.env, ...env }, encoding: 'utf8' });
+  try { return JSON.parse((r.stdout || '').trim().split('\n').pop()); }
+  catch { return { _raw: r.stdout, _err: r.stderr }; }
+}
+const RP = { EUDI_RP_NAME: 'Example Verifier GmbH' };
+for (const v of ['', 'false', 'maybe']) {
+  const off = test({ ...DEFAULT_TENANT, ...RP, EUDI_TEST_INSTANCE: v }, 'Example City');
+  check(`"${v}" is not a test instance`, off === null, JSON.stringify(off));
+}
+const trial = test({ ...OWN, ...RP, EUDI_TEST_INSTANCE: 'unregistered' }, 'Example City');
+check('"unregistered": the brand has no registration of its own, on any tenant', trial?.registrationMissing === 'Example City', JSON.stringify(trial));
+const trialTrue = test({ ...DEFAULT_TENANT, ...RP, EUDI_TEST_INSTANCE: 'true' }, 'Example City');
+check('"true" is a test and claims nothing about registration', trialTrue !== null && trialTrue.registrationMissing === null, JSON.stringify(trialTrue));
+const trialSame = test({ ...OWN, EUDI_RP_NAME: 'Example City', EUDI_TEST_INSTANCE: 'unregistered' }, 'Example City');
+check('nor does the page where brand and asking party are the same', trialSame !== null && trialSame.registrationMissing === null, JSON.stringify(trialSame));
+const trialPlain = test({ ...DEFAULT_TENANT, EUDI_RP_NAME: '', EUDI_TEST_INSTANCE: 'unregistered' }, undefined);
+check('without a brand: a test, and no name to put in', trialPlain !== null && trialPlain.registrationMissing === null, JSON.stringify(trialPlain));
+check('it never removes the disclosure', rp({ ...DEFAULT_TENANT, ...RP, EUDI_TEST_INSTANCE: 'true' }, 'Example City').disclose === true, 'gone');
+
 console.log('\nThe client renders it before the wallet is opened');
 // Placement is the whole point on a phone, where "open wallet" is the first thing a thumb
 // reaches. Checked against the markup so a later reshuffle cannot move it below the button.
