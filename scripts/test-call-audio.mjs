@@ -38,7 +38,7 @@ writeFileSync(join(modDir, 'package.json'), JSON.stringify({
 }));
 writeFileSync(join(modDir, 'index.js'), `
 const runs = [];
-let session, ready = false, stuck = 0, words = 'Was gesagt wird, geht an die Demo.', slow = 0, moody = false;
+let session, ready = false, stuck = 0, words = 'Was gesagt wird, geht an die Demo.', slow = 0, moody = false, top = false;
 function fn(id, extra) {
   return { id, label: id === 'notes' ? 'Mitschrift' : 'Untertitel', consent: () => { if (id === 'moody' && moody) throw new Error('no text'); return words; }, keeps: false, ...extra,
     async open(s) {
@@ -66,7 +66,7 @@ function fn(id, extra) {
 }
 module.exports.register = () => ({
   callAudio: [
-    fn('captions', { startBy: 'anyone', captionLanguages: () => ['en', 'uk', 'fr'], maxCaptionLanguages: 2 }),
+    fn('captions', { startBy: 'anyone', captionLanguages: () => ['en', 'uk', 'fr'], maxCaptionLanguages: 2, atTop: () => top }),
     // Offered once its routes are set up, where it reads its settings: that must not wait for a visitor.
     fn('notes', { keeps: true, available: () => ready }),
     { ...fn('broken'), open() { throw new Error('no service'); } },
@@ -77,7 +77,7 @@ module.exports.register = () => ({
   routes(r) {
     ready = true;
     r.get('/runs', (_q, res) => res.json(runs));
-    r.get('/set', (q, res) => { if (q.query.words) words = q.query.words; slow = Number(q.query.slow || 0); moody = q.query.moody === '1'; stuck = Number(q.query.stuck || 0); res.json({}); });
+    r.get('/set', (q, res) => { if (q.query.words) words = q.query.words; slow = Number(q.query.slow || 0); moody = q.query.moody === '1'; top = q.query.top === '1'; stuck = Number(q.query.stuck || 0); res.json({}); });
     r.get('/fail', (_q, res) => { session.fail(); res.json({}); });
   },
 });
@@ -307,6 +307,12 @@ try {
   check('taken back after the stop: the module must delete after all', (await runs()).at(-1).closes.join() === 'stopped,withdrawn', JSON.stringify((await runs()).at(-1).closes));
   const clean = await w.host.state((s) => s.past.length === 0);
   check('and the address is gone for everybody', clean.links.length === 0);
+
+  const [plain] = offers;
+  await get('/ear/set?top=1');
+  const [shown] = (await get('/capabilities')).callAudio;
+  check('a function can ask to stand at the top of the call; that does not change what was agreed to', plain.atTop === false && shown.atTop === true && shown.version === plain.version, JSON.stringify([plain, shown]));
+  await get('/ear/set?top=0');
 
   console.log('\nThe text and the deletion are taken at their word');
   await get(`/ear/set?words=${'x'.repeat(601)}`);

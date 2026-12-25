@@ -1077,6 +1077,9 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   send captions and their translations back and give each participant a link of their own to a
   result (`CallAudioFunction` and `CallAudioSession` in `src/core/ports.ts`). No such function in
   a text chat, in person, or with a client that does not know it — there it does not start.
+  It is started from "Aktionen"; with `atTop` (a value or a function, so a module can make it a
+  setting) it also stands in the row above the picture: for whoever may start it, with the caption
+  languages to pick from, and for everybody while it runs.
   `/capabilities` names what is offered (`callAudio`). The core itself ships none. Tested in
   `test:call-audio`.
 - **Further credentials** (`credentialCatalog` in what `register()` returns, since 2026-11-02):

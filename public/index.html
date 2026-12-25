@@ -165,9 +165,17 @@
       </div>
     </section>
 
+    <!-- The signed-in host's account. In a call it stands in #call-top (app.js). -->
     <div id="host-konto" class="host-konto" hidden>
-      <span id="host-signin-manage"></span>
-      <button type="button" id="host-signout" class="ghost host-signout" hidden data-i18n>Abmelden</button>
+      <button type="button" id="host-konto-btn" class="top-btn" aria-expanded="false" aria-controls="host-konto-menu">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        <span class="top-btn-text" data-i18n>Konto</span>
+        <svg class="top-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <div id="host-konto-menu" class="top-menu" hidden>
+        <span id="host-signin-manage"></span>
+        <button type="button" id="host-signout" class="credreq-item" hidden data-i18n>Abmelden</button>
+      </div>
     </div>
     <!-- Right after a wallet sign-in: a module's offer (e.g. "create a passkey"), until dismissed. -->
     <div id="host-signin-offer" class="host-signin-offer" role="status" hidden></div>
@@ -583,11 +591,15 @@
     <!-- Native app in a call: collapsed trust bar — bundles status/chips/
          verified data; tapping expands the original cards.
          Website: stays hidden (app.js initAppShell activates it only natively). -->
+    <div id="call-top" class="call-top">
     <button id="trust-bar" class="trust-bar" type="button" hidden aria-expanded="false" aria-controls="identities result">
       <svg class="t-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
       <span id="trust-names" class="trust-names" data-i18n>Verifizierter Anruf</span>
       <svg class="trust-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
     </button>
+    <!-- Functions that hear the call and ask to stand here too (`atTop`) — see call-audio.js -->
+    <div id="call-top-audio" class="call-top-audio" hidden></div>
+    </div>
 
     <section id="peers" class="card" hidden>
       <div class="videos" id="videos">

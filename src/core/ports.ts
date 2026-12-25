@@ -512,6 +512,10 @@ export interface CallAudioFunction {
   /** Who may start it: the host, or anybody in the call. Default: the host. A function only the
    *  host may start ends when the host leaves. */
   startBy?: 'host' | 'anyone' | (() => 'host' | 'anyone');
+  /** Show it at the top of the call as well, not only under "Aktionen": to whoever may start it, and
+   *  while it runs to everybody. With `captionLanguages` each can pick theirs right there. Nothing
+   *  starts without the question to everybody. Default: no. */
+  atTop?: boolean | (() => boolean);
   /** Languages (ISO 639-1) a participant can choose to read captions in, besides the spoken one.
    *  Only for a function that sends captions. */
   captionLanguages?: () => string[];

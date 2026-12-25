@@ -10,7 +10,8 @@
  * Loaded by app.js when the instance offers such a function or somebody starts one.
  *
  * ctx: { t, locale(), send(obj), sendAudio(buffer), stream(), muted(), audioContext(), peerName(id),
- *        myPeerId(), myName(), apiUrl(path), note(text), refreshOffers() }
+ *        myPeerId(), myName(), apiUrl(path), note(text), refreshOffers(),
+ *        top (the row at the top of the call), dropdown(btn, menu, onToggle), offers(), startable() }
  */
 const LINE_MS = 9000;
 const MAX_LINES = 3;
@@ -97,8 +98,9 @@ export function createCallAudio(ctx) {
   // ---- the question ----
   /** The text belongs to the question: with other words it is another one. */
   const questionId = (r) => `${r.key} ${r.version}`;
-  /** `r` is a run somebody proposed, or a function this person is about to propose (`starting`). */
-  function ask(r, starting) {
+  /** `r` is a run somebody proposed, or a function this person is about to propose (`starting`,
+   *  with the language they picked for it at the top of the call, if they did). */
+  function ask(r, starting, picked) {
     const id = (starting ? 'start:' : '') + questionId(r);
     if (askedKey === id) return;
     askedKey = id;
@@ -108,7 +110,7 @@ export function createCallAudio(ctx) {
       ? t('{name} möchte das einschalten.', { name: ctx.peerName(r.by) })
       : t('Das läuft in diesem Gespräch. Es macht Pause, bis du geantwortet hast.');
     const name = r.keeps ? el('input', { type: 'text', maxLength: 60, value: ctx.myName() || '', autocomplete: 'name' }) : null;
-    const language = r.languages && r.languages.length ? languageSelect(r.languages, suggested(r.languages)) : null;
+    const language = r.languages && r.languages.length ? languageSelect(r.languages, picked ?? suggested(r.languages)) : null;
     const yes = el('button', { type: 'button', textContent: starting ? t('Zustimmen und die anderen fragen') : t('Ich stimme zu') });
     const no = el('button', { type: 'button', className: 'ghost', textContent: starting ? t('Abbrechen') : t('Ich stimme nicht zu') });
     const answer = (ok) => {
@@ -226,6 +228,12 @@ export function createCallAudio(ctx) {
   setInterval(() => { if (shown.size) renderLines(); }, 1000);
 
   // ---- what runs ----
+  const label = (r) => ({
+    asking: t('{name}: warte auf Zustimmung …', { name: words(r).label }),
+    starting: t('{name}: startet …', { name: words(r).label }),
+    paused: t('{name}: Pause', { name: words(r).label }),
+    running: t('{name}: an', { name: words(r).label }),
+  })[r.state];
   function render() {
     const running = state.runs;
     // One question at a time; the one on screen goes when it is no longer asked.
@@ -235,12 +243,6 @@ export function createCallAudio(ctx) {
     if (start && running.some((r) => r.key === start)) closeQuestion();
     if (open && !askedKey && !over) ask(open, false);
 
-    const label = (r) => ({
-      asking: t('{name}: warte auf Zustimmung …', { name: words(r).label }),
-      starting: t('{name}: startet …', { name: words(r).label }),
-      paused: t('{name}: Pause', { name: words(r).label }),
-      running: t('{name}: an', { name: words(r).label }),
-    })[r.state];
     const pill = (text, cls, onClick) => {
       const b = el('button', { type: 'button', className: `ca-pill ${cls}` }, el('span', { className: 'aktion-punkt' }), el('span', { textContent: text }));
       b.addEventListener('click', onClick);
@@ -255,34 +257,43 @@ export function createCallAudio(ctx) {
     if (!items.length || over) panelOpen = false;
     panel.hidden = !panelOpen;
     if (panelOpen) renderPanel(running);
+    renderTop();
     if (wanted()) startMic(); else stopMic();
+  }
+  const button = (text, onClick, cls = '') => {
+    const b = el('button', { type: 'button', className: `credreq-item ${cls}`, textContent: text });
+    b.addEventListener('click', onClick);
+    return b;
+  };
+  const closeMenus = () => { panelOpen = false; for (const e of entries.values()) e.menu?.close(); };
+  const takeBack = (key) => button(confirmDelete === key ? t('Wirklich alles löschen? Noch einmal tippen.') : t('Einwilligung zurückziehen und alles löschen'), () => {
+    if (confirmDelete !== key) { confirmDelete = key; render(); return; }
+    confirmDelete = null;
+    closeMenus();
+    insist('audio-withdraw', key);
+    render();
+  }, 'ca-danger');
+  /** What somebody who agreed can do about a run; `languages` is how they choose theirs. */
+  function runItems(r, languages) {
+    const kids = [];
+    if (r.state === 'asking' || r.state === 'paused') {
+      kids.push(el('p', { className: 'hint', textContent: t('Es fehlt noch die Zustimmung von: {names}', { names: r.waiting.map(ctx.peerName).join(', ') }) }));
+    }
+    if (r.languages.length) {
+      kids.push(...languages);
+      kids.push(button(hidden ? t('Bei mir wieder anzeigen') : t('Bei mir ausblenden'), () => { hidden = !hidden; renderLines(); render(); }));
+    }
+    kids.push(...links(r.key));
+    kids.push(button(t('Für alle beenden'), () => { closeMenus(); insist('audio-stop', r.key); render(); }));
+    if (r.keeps && (r.state !== 'asking' || state.past.some((x) => x.key === r.key))) kids.push(takeBack(r.key));
+    return kids;
   }
   function renderPanel(running) {
     const kids = [];
-    const button = (text, onClick, cls = '') => {
-      const b = el('button', { type: 'button', className: `credreq-item ${cls}`, textContent: text });
-      b.addEventListener('click', onClick);
-      return b;
-    };
-    const takeBack = (key) => button(confirmDelete === key ? t('Wirklich alles löschen? Noch einmal tippen.') : t('Einwilligung zurückziehen und alles löschen'), () => {
-      if (confirmDelete !== key) { confirmDelete = key; render(); return; }
-      confirmDelete = null; panelOpen = false;
-      insist('audio-withdraw', key);
-      render();
-    }, 'ca-danger');
     for (const r of running.filter((x) => x.agreed)) {
       kids.push(el('p', { className: 'aktion-gruppe', textContent: words(r).label }));
-      if (r.state === 'asking' || r.state === 'paused') {
-        kids.push(el('p', { className: 'hint', textContent: t('Es fehlt noch die Zustimmung von: {names}', { names: r.waiting.map(ctx.peerName).join(', ') }) }));
-      }
-      if (r.languages.length) {
-        const sel = languageSelect(r.languages, state.language, (l) => ctx.send({ type: 'audio-language', language: l }));
-        kids.push(el('label', { className: 'ca-field' }, el('span', { textContent: t('Für mich übersetzen in') }), sel));
-        kids.push(button(hidden ? t('Bei mir wieder anzeigen') : t('Bei mir ausblenden'), () => { hidden = !hidden; renderLines(); render(); }));
-      }
-      kids.push(...links(r.key));
-      kids.push(button(t('Für alle beenden'), () => { panelOpen = false; insist('audio-stop', r.key); render(); }));
-      if (r.keeps && (r.state !== 'asking' || state.past.some((x) => x.key === r.key))) kids.push(takeBack(r.key));
+      kids.push(...runItems(r, r.languages.length ? [el('label', { className: 'ca-field' }, el('span', { textContent: t('Für mich übersetzen in') }),
+        languageSelect(r.languages, state.language, (l) => ctx.send({ type: 'audio-language', language: l })))] : []));
     }
     // Over, but there is something to open or to take back until the call ends.
     const agreed = new Set(running.filter((x) => x.agreed).map((x) => x.key));
@@ -292,6 +303,75 @@ export function createCallAudio(ctx) {
     kids.push(...state.links.filter((l) => !agreed.has(l.key) && !state.past.some((x) => x.key === l.key)).flatMap((l) => links(l.key)));
     panel.replaceChildren(...kids);
   }
+
+  // ---- at the top of the call ----
+  /** key → { box, btn, menu, sig }: the functions that ask to stand there as well (`atTop`), so that
+   *  nobody has to look for them under "Aktionen". One that is not running starts from there with
+   *  the same question to everybody. */
+  const entries = new Map();
+  const CHEVRON = '<svg class="top-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  /** What a language calls itself: whoever needs it may not read the page's language. */
+  const ownName = (code) => { try { return new Intl.DisplayNames([code], { type: 'language' }).of(code); } catch { return ''; } };
+  /** Every language as a button of its own, the one in use ticked. */
+  function languageItems(languages, chosen, onPick) {
+    const names = languages.map((l) => [l, languageName(l)]).sort((a, b) => a[1].localeCompare(b[1], ctx.locale()));
+    return [el('p', { className: 'aktion-gruppe', textContent: t('Für mich übersetzen in') }),
+      ...[['', t('Nicht übersetzen')], ...names].map(([l, name]) => {
+        const b = button(name, () => onPick(l), 'ca-pick');
+        const own = l && ownName(l);
+        if (own && own.toLowerCase() !== name.toLowerCase()) b.append(el('span', { className: 'ca-own', lang: l, dir: 'auto', textContent: own }));
+        if (chosen !== null) b.setAttribute('aria-pressed', String(l === chosen));
+        return b;
+      })];
+  }
+  function renderTop() {
+    if (!ctx.top) return;
+    const startable = new Set(ctx.startable().map((f) => f.key));
+    const wantedKeys = new Set();
+    for (const f of ctx.offers()) {
+      const r = state.runs.find((x) => x.key === f.key && x.agreed);
+      if (f.atTop !== true || over || !(r || startable.has(f.key))) continue;
+      wantedKeys.add(f.key);
+      // Rebuilt only when something changed: a rebuild would take the focus out of an open menu.
+      const sig = JSON.stringify([ctx.locale(), f, r, state.language, hidden, confirmDelete === f.key, state.links, r?.waiting?.map(ctx.peerName), state.past.some((x) => x.key === f.key)]);
+      let e = entries.get(f.key);
+      if (e && e.sig === sig) continue;
+      const hasMenu = !!r || f.languages?.length > 0;
+      if (!e || !!e.menu !== hasMenu) {
+        const box = el('div', { className: 'top-entry' });
+        const btn = el('button', { type: 'button', className: 'top-btn' });
+        const n = { box, btn, fn: f };
+        box.append(btn);
+        if (hasMenu) {
+          n.list = el('div', { className: 'top-menu', hidden: true });
+          box.append(n.list);
+          n.menu = ctx.dropdown(btn, n.list, (open) => { if (!open && confirmDelete === f.key) { confirmDelete = null; render(); } });
+        } else btn.addEventListener('click', () => start(entries.get(f.key).fn));
+        if (e) e.box.replaceWith(box); else ctx.top.append(box);
+        const old = e;
+        entries.set(f.key, e = n);
+        old?.menu?.close();
+      }
+      e.sig = sig; e.fn = f;
+      const own = r && r.state === 'running' && r.languages.length && state.language;
+      e.btn.replaceChildren(...(r ? [el('span', { className: 'aktion-punkt' })] : []),
+        el('span', { className: 'top-btn-text', textContent: own ? `${words(r).label}: ${languageName(state.language)}` : r ? label(r) : words(f).label }));
+      e.btn.className = `top-btn${r ? ` is-on is-${r.state}` : ''}`;
+      if (!hasMenu) continue;
+      e.btn.insertAdjacentHTML('beforeend', CHEVRON);
+      const at = e.list.contains(document.activeElement) ? [...e.list.children].indexOf(document.activeElement) : -1;
+      e.list.replaceChildren(...(r
+        ? runItems(r, r.languages.length ? languageItems(r.languages, state.language, (l) => { e.menu.close(); ctx.send({ type: 'audio-language', language: l }); }) : [])
+        : languageItems(f.languages, null, (l) => { e.menu.close(); start(e.fn, l); })));
+      if (at >= 0) (e.list.children[Math.min(at, e.list.children.length - 1)] || e.btn).focus();
+    }
+    for (const [key, e] of entries) if (!wantedKeys.has(key)) { e.box.remove(); entries.delete(key); e.menu?.close(); }
+    // In the order they are offered, whichever came back last; one in its place is not touched.
+    [...wantedKeys].forEach((key, i) => { const { box } = entries.get(key); if (ctx.top.children[i] !== box) ctx.top.insertBefore(box, ctx.top.children[i] || null); });
+    ctx.top.hidden = !entries.size;
+  }
+  const start = (fn, language) => { closeQuestion(); ask({ ...fn, state: 'asking' }, true, language); };
+
   const linkLabel = (l) => (l.i18n && l.i18n[ctx.locale()]) || t(l.label);
   /** Pages a module gave this person. The key is in the fragment and stays in the browser. */
   function links(key) {
@@ -321,7 +401,9 @@ export function createCallAudio(ctx) {
 
   return {
     /** Offer to start a function (from the "Aktionen" panel). */
-    start: (fn) => { closeQuestion(); ask({ ...fn, state: 'asking' }, true); },
+    start: (fn) => start(fn),
+    /** What can be started, or is offered, changed. */
+    renderTop,
     active: () => state.runs.map((r) => r.key),
     label: (fn) => words(fn).label,
     onState(m) { answered = null; state = { runs: m.runs || [], language: m.language || '', links: m.links || [], past: m.past || [] }; render(); },

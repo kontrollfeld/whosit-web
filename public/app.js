@@ -312,8 +312,10 @@ function renderHostSignInLinks(host, signedIn) {
     hint.hidden = !lines.length;
   }
   if (manage) {
-    manage.textContent = '';
-    if (host && signedIn) for (const x of hostSignInLinks) if (x.manageLabel) { const a = link(x, x.manageLabel); a.className = 'host-manage-btn'; manage.append(a); }
+    const links = document.createElement('span');
+    if (host && signedIn) for (const x of hostSignInLinks) if (x.manageLabel) { const a = link(x, x.manageLabel); a.className = 'credreq-item'; links.append(a); }
+    // Every status comes through here; an unchanged link keeps the focus somebody has on it.
+    if (links.innerHTML !== manage.innerHTML) manage.replaceChildren(...links.childNodes);
   }
   if (konto) konto.hidden = !(host && signedIn);
   if (offer) {
@@ -335,6 +337,53 @@ function renderHostSignInLinks(host, signedIn) {
     }
     offer.hidden = !x;
   }
+}
+/** A button that opens a small menu below it. Closes on a tap elsewhere, on Escape and when the
+ *  focus leaves; `onToggle(open)` runs before it shows and after it closed. */
+function dropdown(btn, menu, onToggle) {
+  const elsewhere = (e) => {
+    // The path, not contains(): what was tapped may already have been replaced.
+    const path = e.composedPath();
+    if (!path.includes(btn) && !path.includes(menu)) set(false);
+  };
+  const set = (open) => {
+    if (menu.hidden === !open) return;
+    if (open && onToggle) onToggle(true);
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    if (open) document.addEventListener('click', elsewhere); else document.removeEventListener('click', elsewhere);
+    if (!open && onToggle) onToggle(false);
+  };
+  btn.setAttribute('aria-expanded', 'false');
+  btn.addEventListener('click', () => set(menu.hidden));
+  const box = btn.parentElement;
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { e.stopPropagation(); btn.focus(); set(false); } });
+  box.addEventListener('focusout', (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) set(false); });
+  return { close: () => set(false), isOpen: () => !menu.hidden };
+}
+// During a call a module's sign-in page (its offer, or managing what is there) opens beside it: in
+// this tab it would end the call. It comes back to an empty page, not into the room a second time;
+// `opener` hands the sign-in, which is per tab, on to it (same origin).
+const besideCall = (e) => {
+  const a = e.target.closest('a');
+  if (!a || !document.body.classList.contains('in-call') || isNativeApp()) return;
+  e.preventDefault();
+  window.open(`${a.getAttribute('href').split('?')[0]}?zurueck=${encodeURIComponent(location.pathname)}`, '_blank');
+};
+$('host-signin-offer')?.addEventListener('click', besideCall);
+const hostKonto = $('host-konto');
+if (hostKonto) {
+  const menu = dropdown($('host-konto-btn'), $('host-konto-menu'));
+  $('host-signin-manage').addEventListener('click', (e) => { besideCall(e); if (e.target.closest('a')) menu.close(); });
+  // In a call: top right, in the row above the picture. Before and after it, where the page is set up.
+  const home = document.createComment('host-konto');
+  hostKonto.before(home);
+  const place = () => {
+    const call = document.body.classList.contains('in-call');
+    if (call === (hostKonto.parentElement === $('call-top'))) return;
+    if (call) $('call-top').append(hostKonto); else home.after(hostKonto);
+  };
+  new MutationObserver(place).observe(document.body, { attributes: true, attributeFilter: ['class'] });
 }
 // Sign out of the host sign-in (instance with a host list only): forget the tab's sign-in and start
 // over on a fresh page — the room arranged so far goes with it.
@@ -1569,6 +1618,7 @@ function callAudioUi() {
         stream: () => localStream, muted: () => micMuted, audioContext: getAudioCtx,
         peerName, myPeerId: () => myPeerId, myName: () => (myName ? titleCase(myName) : ''),
         apiUrl, note: (text) => { if (text) addChat('System', text); }, refreshOffers: refreshCaps,
+        top: $('call-top-audio'), dropdown, offers: () => callAudioOffers, startable: callAudioStartable,
       });
       return callAudio;
     });
@@ -3658,6 +3708,7 @@ function updateActionButton() {
   const on = (isHost() && callStarted && !ended && actionsOffered && peers.size > 0) || (callAudioOffers.length > 0 && (callAudioStartable().length > 0 || !!(callAudio && callAudio.active().length)));
   aktionBtn.hidden = !on;
   if (!on) aktionPanel.hidden = true;
+  if (callAudio) callAudio.renderTop();
 }
 aktionBtn.addEventListener('click', () => {
   if (!aktionPanel.hidden) { aktionPanel.hidden = true; return; }

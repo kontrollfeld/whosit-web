@@ -1265,7 +1265,7 @@ details.policy-note .policy-official { font-style: italic; }
      head and the bar: the bar's hover rule resets transforms. */
   body.in-call:has(#peers.fluid:not([hidden])) .setup-columns { width: min(96vw, 1500px); }
   body.in-call:has(#peers.fluid:not([hidden])) .call-head,
-  body.in-call:has(#peers.fluid:not([hidden])) #trust-bar {
+  body.in-call:has(#peers.fluid:not([hidden])) .call-top {
     max-width: none; width: min(96vw, 1500px); margin-left: calc((100% - min(96vw, 1500px)) / 2);
   }
   /* With the head the header column is empty in a call; its margin and the grid's row gap left
@@ -2484,15 +2484,56 @@ html.ai-reveal body > :not(.app-intro) { animation: ai-app-in 0.8s cubic-bezier(
    participants — no participant chips, no progress steps until the host is signed in. */
 body.host-signing-in #identities,
 body.host-signing-in #stepper { display: none !important; }
-/* Not on [hidden]: a display rule on the class would otherwise show it when it should be hidden. */
-.host-signout:not([hidden]) { display: block; margin: 0 0 0.5rem auto; font-size: 0.9rem; padding: 0.35rem 0.8rem; }
-/* Signed in: "Passkey verwalten" (a module's link) beside "Abmelden", in the same ghost shape. */
-.host-konto:not([hidden]) { display: flex; justify-content: flex-end; align-items: center; gap: 0.6rem; margin: 0 0 0.5rem; }
-.host-konto .host-signout:not([hidden]) { margin: 0; }
-.host-konto #host-signin-manage { display: contents; }
-.host-manage-btn { display: inline-flex; align-items: center; min-height: 44px; padding: 0.35rem 0.8rem; border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--navy); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.host-manage-btn:hover { background: var(--surface-2); }
-.host-manage-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Signed in: the account, a button with a small menu ("Passkey verwalten" from a module, "Abmelden").
+   In a call it stands at the right end of .call-top. */
+.host-konto:not([hidden]) { display: flex; justify-content: flex-end; position: relative; margin: 0 0 0.5rem; }
+#host-signin-manage { display: contents; }
+.top-entry { position: relative; }
+.top-btn {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 8px 14px;
+  background: var(--surface); color: var(--navy); border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm); font-size: 0.9rem; font-weight: 600; text-align: left;
+}
+.top-btn:hover:not(:disabled), .top-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--navy); transform: none; filter: none; }
+.top-btn > svg { flex: none; width: 18px; height: 18px; }
+.top-btn > .top-chev { width: 16px; height: 16px; color: var(--text-muted); transition: transform var(--t); }
+.top-btn[aria-expanded="true"] > .top-chev { transform: rotate(180deg); }
+.top-btn-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.top-btn .aktion-punkt { flex: none; }
+.top-btn:not(.is-running) .aktion-punkt { animation: none; background: var(--text-muted); box-shadow: none; }
+.top-menu {
+  position: absolute; z-index: 24; top: calc(100% + 6px); right: 0;
+  display: grid; gap: 6px; width: max-content; min-width: 14rem; max-width: min(20rem, calc(100vw - 32px));
+  max-height: min(60vh, 26rem); overflow: auto; padding: 10px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-lg); box-shadow: var(--shadow);
+}
+.top-menu[hidden] { display: none; }
+.top-menu .credreq-item { justify-content: flex-start; text-align: left; }
+.top-menu .hint { margin: 0 4px; }
+.ca-pick[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.ca-pick[aria-pressed="true"]::after { content: "✓"; content: "✓" / ""; order: 1; margin-left: 10px; }
+.ca-pick:not(:has(.ca-own))::after { margin-left: auto; }
+.ca-own { margin-left: auto; padding-left: 14px; color: var(--text-muted); font-weight: 400; }
+/* The row above the picture: who is there, the functions that hear the call (`atTop`), the account.
+   Outside a call it is not a box at all. */
+.call-top { display: contents; }
+body.in-call .call-top { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 10px; }
+body.in-call .call-top > *:not([hidden]) { margin-bottom: 12px; }
+body.in-call .call-top .trust-bar { flex: 1 1 0; width: auto; min-width: 12rem; }
+body.in-call .call-top .top-btn { min-height: 48px; }
+.call-top-audio:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
+@media (max-width: 640px) {
+  /* The bar and the account share the first line, the functions the second; a menu is as wide as
+     the row, whichever button it belongs to. */
+  body.in-call .call-top { position: relative; justify-content: flex-start; }
+  body.in-call .call-top .trust-bar { min-width: 0; }
+  .call-top .call-top-audio { order: 1; flex: 1 0 100%; position: relative; }
+  .call-top .top-entry { position: static; max-width: 100%; }
+  .call-top .top-entry .top-menu { left: 0; right: 0; width: auto; max-width: none; }
+  /* At the right end also where the head has taken the bar's place and it is alone in the line. */
+  .call-top .host-konto { margin-left: auto; }
+  .call-top .host-konto .top-btn-text { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+}
 /* The sign-in card: the d-you button and a module's way (e.g. a passkey) side by side, the same
    height as the d-you asset (202 × 55). Wraps under it on a narrow screen. */
 .auth-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
@@ -2561,4 +2602,4 @@ a.credreq-item { display: block; text-decoration: none; text-align: center; }
 .call-audio-links { display: grid; gap: 8px; }
 .call-audio-links[hidden] { display: none; }
 .strength .strength-more { margin-top: 4px; }
-@media (prefers-reduced-motion: reduce) { .ca-pill .aktion-punkt { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ca-pill .aktion-punkt, .top-btn .aktion-punkt { animation: none; } }

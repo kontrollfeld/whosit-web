@@ -65,6 +65,7 @@ export function describe(fn: CallAudioFunction) {
     version: createHash('sha256').update(JSON.stringify(read)).digest('hex').slice(0, 16),
     languages: [...(fn.captionLanguages?.() ?? [])].filter((l) => LANGUAGE.test(l)),
     startBy: (typeof fn.startBy === 'function' ? fn.startBy() : fn.startBy) ?? ('host' as const),
+    atTop: (typeof fn.atTop === 'function' ? fn.atTop() : fn.atTop) === true,
   };
 }
 
