@@ -873,7 +873,13 @@ body.call-ended .id-chip .steps { display: none; }
 /* Wide screens: one row. The reading column is narrower than six labelled buttons, so the bar
    wrapped into two rows and covered a third of the picture; it may grow past the column. */
 @media (min-width: 900px) {
-  .call-controls { flex-wrap: nowrap; width: max-content; max-width: 96vw; margin-left: 50%; transform: translateX(-50%); }
+  .call-controls { width: max-content; max-width: 96vw; margin-left: 50%; transform: translateX(-50%); }
+}
+/* With every function on, the row is wider than a small laptop: closer together, and if that is not
+   enough a second row — "Auflegen" stood half outside the window. */
+@media (min-width: 900px) and (max-width: 1340px) {
+  .call-controls { gap: 6px; border-radius: 34px; }
+  .call-controls button { padding-inline: 11px; }
 }
 #screen-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .call-controls .ghost.ctrl-off { background: var(--danger-soft); color: var(--danger); border-color: rgba(220, 38, 38, 0.4); }
