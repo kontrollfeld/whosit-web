@@ -11,13 +11,14 @@
  *   - The module gets that identity once, only after the guest agreed, only with the token, only
  *     while the guest is still in the call; "done" reaches the host once.
  *   - Declining, withdrawing and leaving end an action and tell the other side.
+ *   - The panel may open a new window, but may not replace the page the call runs in.
  *
  * Usage: npm run test:call-actions
  */
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -218,6 +219,12 @@ try {
   guest.send({ type: 'hangup' });
   check('the host is told it was not completed', !!(await host.wait('action-aborted', (m) => m.runId === r4.runId)));
   check('and the module gets nothing any more', (await get(`/demo/einloesen?ruf=${ruf4}`)).id === null);
+
+  console.log('\nWhat the panel may do');
+  // Read from the markup: without the permission the browser drops the click without a word.
+  const panel = readFileSync(join(root, 'public', 'index.html'), 'utf8').match(/<iframe id="aktion-frame"[^>]*sandbox="([^"]*)"/)?.[1].split(' ') ?? [];
+  check('a link may open a new window, free of the panel\'s limits', panel.includes('allow-popups') && panel.includes('allow-popups-to-escape-sandbox'), panel.join(' '));
+  check('it may not replace the page of the call', panel.length > 0 && !panel.some((x) => x.startsWith('allow-top-navigation')), panel.join(' '));
 
   console.log('\nThe log');
   check('no name in the log', !/Gustav|Hanna/.test(log.join('')), log.join('').match(/.*(Gustav|Hanna).*/)?.[0]);
