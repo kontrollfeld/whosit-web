@@ -29,6 +29,9 @@ export type JoinResult =
       /** The seat was reclaimed via the invitation rather than newly occupied (see
        *  `reclaimRole`). The participant is reset to unverified in the process. */
       reclaimed?: boolean;
+      /** A guest whose connection was gone and whose place the newcomer took. They are no
+       *  longer in the room: what their seat held must end. */
+      evicted?: Participant;
     }
   | { error: 'full' };
 
@@ -374,6 +377,26 @@ export interface CallPort {
   redeem(token: string): CallIdentity | null;
   /** The action is finished; the host sees `summary` (no personal data — an entry number). */
   done(token: string, info?: { summary?: string }): boolean;
+  /**
+   * A line above the picture for what the action started — "Form · page 2 of 3" — that host and
+   * guest see until it is cleared or one of the two leaves. Ask for it after `redeem` and before
+   * `done`, and keep the result: it stays usable after the panel has closed. The others in the
+   * call do not see it. Null: unknown token, not redeemed, or already done.
+   * Optional: cores before 2026-12-26 do not have it.
+   */
+  status?(token: string): ActionStatus | null;
+}
+/** One action's line in the call. Kept in memory: a restart of the instance ends the call too. */
+export interface ActionStatus {
+  /**
+   * Show or change the line; writing the same one again sends nothing. Plain text as it stands in
+   * the page: `label` (40 characters) says what it is, `text` (80) how it stands. `active` marks
+   * something that goes on. `guestPath` is a page of the module's (`/…`, on this instance) that
+   * opens in a new window — for the guest only; the host is not sent it.
+   * False: nothing to show, or host or guest has left — then it never works again.
+   */
+  set(line: { label: string; text: string; active?: boolean; guestPath?: string }): boolean;
+  clear(): void;
 }
 export interface CallIdentity {
   claims: Record<string, unknown>;

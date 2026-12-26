@@ -74,7 +74,7 @@ import { loadExtensions } from './module-loader';
 import { communityRoomStore, noopVerificationSink } from './core/community';
 import type { Extensions, ModuleContext, SignalingPlugin, VerificationEvent, VerificationEventType } from './core/ports';
 import { presentationPort, handlePresentationWebhook } from './presentations';
-import { createRun, runById, runsOf, endRun, panelPath, redeem as redeemRun, finish as finishRun, sweepRuns, type ActionRun } from './call-actions';
+import { createRun, runById, runsOf, endRun, panelPath, redeem as redeemRun, finish as finishRun, sweepRuns, statusOf, statusesOf, endStatusesOf, type ActionRun } from './call-actions';
 import { ticketFor, callLeft, checkTicket, redeemTicket, sweepTickets } from './after-call';
 import { createCallAudio, describeAll as describeCallAudio } from './call-audio';
 import { catalogEntry, publicCatalog, publicEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, claimKey, loadCatalog, credentialTypes, setCatalogSource, catalogConfigId } from './credential-catalog';
@@ -901,6 +901,7 @@ function moduleContext(id: string): ModuleContext {
         send(r.guest.ws, { type: 'action-done', runId: r.id, title: r.title });
         return true;
       },
+      status: (token) => statusOf(token, id, (r) => [r.host, r.guest].every((p) => r.room.participants.includes(p)), sendStatuses),
     },
     frameOrigins: [...APP_ORIGINS],
     // Only for the module whose page is shown after the call, and only while it is on: a ticket
@@ -1004,8 +1005,11 @@ function hostSignInLinks(): import('./core/ports').HostSignInLink[] {
   const on = enabledFeatures();
   return (ext.modules ?? []).filter((m) => m.hostSignIn && m.features.some((f) => on.has(f.id))).map((m) => m.hostSignIn!);
 }
+/** All lines a participant sees above the picture, as one message: whatever the page showed is replaced. */
+function sendStatuses(p: Participant): void { send(p.ws, { type: 'action-statuses', items: statusesOf(p) }); }
 /** A participant left: their open actions end, and the other side is told. */
 function endRunsOf(p: Participant): void {
+  endStatusesOf(p).forEach(sendStatuses);
   for (const r of runsOf(p)) {
     endRun(r);
     const other = r.host === p ? r.guest : r.host;
@@ -1571,6 +1575,7 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
         roomId: room.id, clientId: participant.clientId, role: participant.role, attrs,
       });
       send(participant.ws, { type: 'host-denied' });
+      endSeatAuthority(participant);
       const peers = ext.roomStore.peersOf(room, participant);
       purgeVerifierSession(participant.verifierSessionId, 'left');
       ext.roomStore.remove(room, participant);
@@ -1913,6 +1918,7 @@ function maybeConnect(room: Room): void {
     }));
     send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
     callAudio.resend(room, p);
+    sendStatuses(p);
   }
   callAudio.sync(room);
   callStarted(room);
@@ -1959,6 +1965,7 @@ function maybeConnectOpen(room: Room): void {
     }));
     send(p.ws, { type: 'ready', mode: room.mode, peers, ...afterCallField(room, p) });
     callAudio.resend(room, p);
+    sendStatuses(p);
   }
   callAudio.sync(room);
   callStarted(room);
@@ -2770,6 +2777,7 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
     endSeatAuthority(participant);
     callAudio.vacate(room, participant);
   }
+  if (result.evicted) endSeatAuthority(result.evicted);
   callAudio.setCapable(participant, canSendAudio);
   if (invite) {
     // First join into this room: adopt the agreed scope and pin it.

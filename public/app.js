@@ -1995,6 +1995,7 @@ function handle(msg) {
     case 'action-requested': showActionPrompt(msg); break;
     case 'action-open': openActionWindow(msg); break;
     case 'action-cancelled': closeActionPrompt(); closeActionWindow(); addChat('System', '📋 ' + t('Zurückgezogen:') + ' ' + msg.title); break;
+    case 'action-statuses': actionStatuses = Array.isArray(msg.items) ? msg.items : []; renderActionStatuses(); break;
     case 'action-error': addChat('System', '📋 ' + t('Aktion nicht möglich.')); break;
     case 'device-cert': settleDeviceCert(msg, true); break;
     case 'device-cert-error': settleDeviceCert(msg, false); break;
@@ -3730,6 +3731,38 @@ function updateActionButton() {
   aktionBtn.hidden = !on;
   if (!on) aktionPanel.hidden = true;
   if (callAudio) callAudio.renderTop();
+  renderActionStatuses();
+}
+/** What an action started and how it stands, above the picture (ports `ActionStatus`): the module's
+ *  own words as plain text, and for the guest a link to its page. A line that stays is changed in
+ *  place — it may change every few seconds, and a rebuild would take the focus out of it. */
+let actionStatuses = [];
+function renderActionStatuses() {
+  const box = $('call-top-status');
+  const items = callStarted && !ended ? actionStatuses : [];
+  const old = new Map([...box.children].map((el) => [el.dataset.id, el]));
+  items.forEach((it, i) => {
+    const path = typeof it.path === 'string' && /^\/[^/\\]/.test(it.path) ? it.path : '';
+    const tag = path ? 'A' : 'SPAN';
+    let el = old.get(it.id);
+    if (!el || el.tagName !== tag) {
+      if (el) el.remove();
+      el = document.createElement(tag);
+      el.dataset.id = it.id;
+      el.innerHTML = '<span class="aktion-punkt"></span><span class="action-status-words"><span class="action-status-label"></span><span class="action-status-text"></span></span>';
+      if (path) { el.target = '_blank'; el.rel = 'noopener'; }
+    }
+    old.delete(it.id);
+    el.className = `action-status${it.active ? ' is-active' : ''}`;
+    if (path) { el.href = apiUrl(`.${path}`); el.title = t('Öffnet sich in einem neuen Fenster'); }
+    const [label, text] = el.lastElementChild.children;
+    // With several people in the call: with whom.
+    label.textContent = peers.size > 1 ? [peerName(it.with), it.label].filter(Boolean).join(' · ') : it.label;
+    text.textContent = it.text;
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+  });
+  for (const el of old.values()) el.remove();
+  box.hidden = !items.length;
 }
 aktionBtn.addEventListener('click', () => {
   if (!aktionPanel.hidden) { aktionPanel.hidden = true; return; }
@@ -4059,6 +4092,7 @@ function showEnded(message) {
   hideStepper();
   restRing();
   updateDocBtn();
+  actionStatuses = []; renderActionStatuses();
   credreqPanel.hidden = true; credModal.hidden = true; credreqBtn.hidden = true; activeCredRequest = null;
   peersBox.hidden = true; chatBox.hidden = true; callBanner.hidden = true; callControls.hidden = true; reviewBox.hidden = true; resultBox.hidden = true; startBar.hidden = true;
   // The PREPARATORY surfaces too. Otherwise a refused sign-in shows "not authorised" above a

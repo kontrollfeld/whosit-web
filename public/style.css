@@ -2522,12 +2522,30 @@ body.in-call .call-top > *:not([hidden]) { margin-bottom: 12px; }
 body.in-call .call-top .trust-bar { flex: 1 1 0; width: auto; min-width: 12rem; }
 body.in-call .call-top .top-btn { min-height: 48px; }
 .call-top-audio:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
+/* What an action started and how it stands (`ActionStatus`): the same box, but nothing to press —
+   only the guest's is a link to the module's page. */
+.call-top-status:not([hidden]) { display: flex; flex-wrap: wrap; gap: 10px; min-width: 0; }
+.action-status {
+  display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; max-width: 100%; min-height: 48px; padding: 8px 14px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-sm); font-size: 0.9rem; text-decoration: none;
+}
+.action-status .aktion-punkt { flex: none; }
+.action-status:not(.is-active) .aktion-punkt { animation: none; background: var(--text-muted); box-shadow: none; }
+/* Too narrow for both: the text goes below the label, neither is cut short. */
+.action-status-words { display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
+.action-status-label { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+/* Digits of one width: the line does not jump while it counts. */
+.action-status-text { max-width: 100%; font-weight: 600; font-variant-numeric: tabular-nums; }
+a.action-status:hover { background: var(--surface-2); }
+a.action-status:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) {
   /* The bar and the account share the first line, the functions the second; a menu is as wide as
      the row, whichever button it belongs to. */
   body.in-call .call-top { position: relative; justify-content: flex-start; }
   body.in-call .call-top .trust-bar { min-width: 0; }
   .call-top .call-top-audio { order: 1; flex: 1 0 100%; position: relative; }
+  .call-top .call-top-status { order: 2; flex: 1 0 100%; }
   .call-top .top-entry { position: static; max-width: 100%; }
   .call-top .top-entry .top-menu { left: 0; right: 0; width: auto; max-width: none; }
   /* At the right end also where the head has taken the bar's place and it is alone in the line. */
@@ -2602,4 +2620,4 @@ a.credreq-item { display: block; text-decoration: none; text-align: center; }
 .call-audio-links { display: grid; gap: 8px; }
 .call-audio-links[hidden] { display: none; }
 .strength .strength-more { margin-top: 4px; }
-@media (prefers-reduced-motion: reduce) { .ca-pill .aktion-punkt, .top-btn .aktion-punkt { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ca-pill .aktion-punkt, .top-btn .aktion-punkt, .action-status .aktion-punkt { animation: none; } }

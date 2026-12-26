@@ -11,6 +11,8 @@
  *   - The module gets that identity once, only after the guest agreed, only with the token, only
  *     while the guest is still in the call; "done" reaches the host once.
  *   - Declining, withdrawing and leaving end an action and tell the other side.
+ *   - A module's line above the picture (`ActionStatus`): only after the exchange, only for that
+ *     host and guest, the link only for the guest, plain text, and gone for good when one leaves.
  *   - The panel may open a new window, but may not replace the page the call runs in.
  *
  * Usage: npm run test:call-actions
@@ -41,6 +43,7 @@ writeFileSync(join(modDir, 'package.json'), JSON.stringify({
 }));
 writeFileSync(join(modDir, 'index.js'), `
 const raeume = new Set();
+const zeilen = new Map();
 module.exports.register = () => ({
   // The call's lifecycle, as a module sees it: to check that redeem names the same room.
   plugins: [{ name: 'demo-aktion', onReady: (c) => { raeume.add(c.roomId); } }],
@@ -52,6 +55,14 @@ module.exports.register = () => ({
   routes(r, ctx) {
     r.get('/einloesen', (req, res) => { const id = ctx.calls.redeem(String(req.query.ruf || '')); res.json({ id, gleicherRaum: !!id && raeume.has(id.room) }); });
     r.get('/fertig', (req, res) => res.json({ ok: ctx.calls.done(String(req.query.ruf || ''), { summary: 'Eingang 42' }) }));
+    r.get('/zeile', (req, res) => {
+      const { ruf, ...line } = req.query;
+      if (!zeilen.get(ruf)) zeilen.set(ruf, ctx.calls.status(String(ruf || '')));
+      const z = zeilen.get(ruf);
+      if (!z) return res.json({ handle: false });
+      if (line.weg) { z.clear(); return res.json({ handle: true }); }
+      res.json({ handle: true, set: z.set({ ...line, active: line.active === 'ja' }) });
+    });
     r.get('/rahmen', (req, res) => res.json({ frameOrigins: ctx.frameOrigins }));
   },
 });
@@ -118,7 +129,7 @@ const app = spawn('npx', ['tsx', 'src/server.ts'], {
     ...process.env, PORT: String(APP_PORT), PUBLIC_URL: `http://127.0.0.1:${APP_PORT}`,
     EUDI_EDITION: 'community', EUDI_PRO_MODULE: '', EUDI_MODULES: modDir, EUDI_FEATURES_OFF: '', EUDI_PROMO_ALL_PRO: '',
     EUDI_DATA_DIR: work, EUDIPLO_BASE_URL: `http://127.0.0.1:${VERIFIER_PORT}`, EUDIPLO_CLIENT_ID: 't', EUDIPLO_CLIENT_SECRET: 'ts',
-    EUDI_WRP_POLICY: 'p2p-call', EUDI_WRP_NARROW: '',
+    EUDI_WRP_POLICY: 'p2p-call', EUDI_WRP_NARROW: '', EUDI_MAX_PARTICIPANTS: '3',
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
@@ -128,7 +139,7 @@ const A = `http://127.0.0.1:${APP_PORT}`;
 const get = async (p) => (await fetch(`${A}${p}`)).json();
 const clients = [];
 
-async function call() {
+async function call({ group = false } = {}) {
   const roomId = randomUUID();
   const host = participant(roomId); clients.push(host);
   await host.wait('status');
@@ -136,7 +147,7 @@ async function call() {
   // already in `seen` (the app reads the verifier config back before saving it, so the new
   // offer can come a moment later).
   const joined = await host.wait('auth');
-  host.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['given_name', 'family_name'], disclosedAttrs: ['given_name', 'family_name'] });
+  host.send({ type: 'set-config', mode: 'chat', requestedAttrs: ['given_name', 'family_name'], disclosedAttrs: ['given_name', 'family_name'], ...(group ? { openRoom: true } : {}) });
   await present(await host.wait('auth', (m) => m.uri !== joined.uri), { given_name: 'Hanna', family_name: 'Host' });
   await host.wait('status', (m) => m.self.verified);
   const guest = participant(roomId); clients.push(guest);
@@ -145,7 +156,7 @@ async function call() {
   host.send({ type: 'confirm' }); guest.send({ type: 'confirm' });
   await host.wait('status', (m) => m.revealed === true);
   const guestPeer = host.last('status').peers[0].peerId;
-  return { host, guest, guestPeer };
+  return { host, guest, guestPeer, roomId };
 }
 
 try {
@@ -185,16 +196,43 @@ try {
   const ruf = new URLSearchParams(offen.path.split('?')[1]).get('ruf');
 
   console.log('\nThe module gets the identity once');
+  const zeile = (ruf, o = {}) => get(`/demo/zeile?${new URLSearchParams({ ruf, ...o })}`);
+  check('no line before the exchange', (await zeile(ruf, { label: 'x' })).handle === false);
   check('a made-up token: nothing', (await get('/demo/einloesen?ruf=falsch')).id === null);
   const eingeloest = await get(`/demo/einloesen?ruf=${ruf}`);
   const id = eingeloest.id;
   check('the first name from the call — and nothing else', id && JSON.stringify(id.claims) === '{"given_name":"Gustav"}' && id.action === 'senden' && id.choice === 'f1', JSON.stringify(id));
   check('…and the call\'s room, the same one the module\'s onReady hook saw', typeof id?.room === 'string' && eingeloest.gleicherRaum === true, JSON.stringify(eingeloest));
   check('only once', (await get(`/demo/einloesen?ruf=${ruf}`)).id === null);
+
+  console.log('\nThe module\'s line above the picture');
+  const items = (p) => p.last('action-statuses')?.items ?? [];
+  const lineOf = (p, text) => p.wait('action-statuses', (m) => m.items.some((i) => i.text === text)).then((m) => m.items.find((i) => i.text === text));
+  check('empty when the call connects', (await host.wait('action-statuses')).items.length === 0);
+  check('set', (await zeile(ruf, { label: 'Formular', text: 'Seite 1', active: 'ja', guestPath: '/demo/k/1?s=geheim' })).set === true);
+  const beimHost = await lineOf(host, 'Seite 1'); const beimGast = await lineOf(guest, 'Seite 1');
+  check('the host sees it, without the guest\'s link', beimHost.label === 'Formular' && beimHost.active === true && beimHost.with === guestPeer && !('path' in beimHost), JSON.stringify(beimHost));
+  check('the guest sees it with the link', beimGast.path === '/demo/k/1?s=geheim', JSON.stringify(beimGast));
+  const vorher = guest.seen.filter((m) => m.type === 'action-statuses').length;
+  await zeile(ruf, { label: 'Formular', text: 'Seite 1', active: 'ja', guestPath: '/demo/k/1?s=geheim' });
+  check('the same line again sends nothing', await guest.none('action-statuses') && guest.seen.filter((m) => m.type === 'action-statuses').length === vorher);
+  for (const [name, guestPath] of [['another host', '//boese.example/x'], ['a scheme', 'javascript:alert(1)'], ['a backslash', '/\\boese.example'], ['an address behind the slash', '/https://boese.example/x'], ['a scheme behind the slash', '/javascript:alert(1)']]) {
+    await zeile(ruf, { label: 'Formular', text: name, guestPath });
+    check(`a link to ${name} is left out`, !('path' in await lineOf(guest, name)));
+  }
+  check('nothing to show: refused, the line stays', (await zeile(ruf, { label: ' ', text: '\n' })).set === false && items(host).length === 1);
+  await zeile(ruf, { label: 'L'.repeat(200), text: 'a\u0000b\u202ec\nd' });
+  const kurz = await lineOf(host, 'a b c d');
+  check('one line of plain text, limited in length', kurz.label.length === 40, JSON.stringify(kurz));
+  await zeile(ruf, { weg: '1' });
+  check('cleared for both', await host.none('action-statuses') && items(host).length === 0 && items(guest).length === 0);
+
+  console.log('\nDone');
   check('done', (await get(`/demo/fertig?ruf=${ruf}`)).ok === true);
   const fertig = await host.wait('action-done');
   check('the host sees it, with the module\'s summary', fertig.title === 'Selbstauskunft' && fertig.summary === 'Eingang 42', JSON.stringify(fertig));
   check('the guest\'s panel is told to close', !!(await guest.wait('action-done')));
+  check('the line can still be written after "done"', (await zeile(ruf, { label: 'Formular', text: 'danach' })).set === true && !!(await lineOf(guest, 'danach')));
   check('done only once', (await get(`/demo/fertig?ruf=${ruf}`)).ok === false);
 
   console.log('\nDeclined, withdrawn');
@@ -218,7 +256,30 @@ try {
   const ruf4 = new URLSearchParams(o4.path.split('?')[1]).get('ruf');
   guest.send({ type: 'hangup' });
   check('the host is told it was not completed', !!(await host.wait('action-aborted', (m) => m.runId === r4.runId)));
+  check('the line is gone for the host', !!(await host.wait('action-statuses', (m) => m.items.length === 0)) && items(host).length === 0, JSON.stringify(items(host)));
+  check('and the module cannot bring it back', (await zeile(ruf, { label: 'Formular', text: 'zu spät' })).set === false && await host.none('action-statuses'));
   check('and the module gets nothing any more', (await get(`/demo/einloesen?ruf=${ruf4}`)).id === null);
+
+  console.log('\nA newcomer takes the place of a guest whose connection is gone');
+  const g = await call({ group: true });
+  const second = participant(g.roomId); clients.push(second);
+  await second.wait('status', (m) => m.peers.length === 2);
+  g.host.send({ type: 'action-start', to: g.guestPeer, module: 'demo-aktion', action: 'senden', choice: 'f1' });
+  g.guest.send({ type: 'action-accept', runId: (await g.guest.wait('action-requested')).runId });
+  const ruf5 = new URLSearchParams((await g.guest.wait('action-open')).path.split('?')[1]).get('ruf');
+  await get(`/demo/einloesen?ruf=${ruf5}`);
+  await zeile(ruf5, { label: 'Formular', text: 'Gruppe' });
+  await lineOf(g.host, 'Gruppe');
+  check('a third person in the call does not see the line', !second.seen.some((m) => m.type === 'action-statuses' && m.items.length));
+  g.guest.ws.terminate();
+  await new Promise((r) => setTimeout(r, 300));
+  check('the connection alone gone: the line stays', items(g.host).length === 1);
+  const third = participant(g.roomId); clients.push(third);
+  await third.wait('status');
+  check('their place taken: the line is gone for the host', await g.host.none('action-statuses') && items(g.host).length === 0, JSON.stringify(items(g.host)));
+  check('…the open action has ended', !!g.host.last('action-aborted'));
+  check('…the module cannot bring it back', (await zeile(ruf5, { label: 'Formular', text: 'zu spät' })).set === false);
+  check('…and the newcomer sees nothing of it', !third.seen.some((m) => m.type === 'action-statuses' && m.items.length));
 
   console.log('\nWhat the panel may do');
   // Read from the markup: without the permission the browser drops the click without a word.

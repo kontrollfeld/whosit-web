@@ -191,7 +191,7 @@ export function joinRoom(
   clientId: string,
   maxParticipants = 2,
   opts: { reclaimRole?: Role; arrival?: 'creator' | 'invited'; groupOnlyIfOpen?: boolean } = {},
-): { room: Room; participant: Participant; resumed: boolean; replaced?: WebSocket; reclaimed?: boolean } | { error: 'full' } {
+): { room: Room; participant: Participant; resumed: boolean; replaced?: WebSocket; reclaimed?: boolean; evicted?: Participant } | { error: 'full' } {
   let room = rooms.get(roomId);
   if (!room) {
     // Default: BOTH directions share the family name (host discloses, guest presents) —
@@ -258,6 +258,7 @@ export function joinRoom(
 
   if (room.locked) return { error: 'full' }; // call started → no late-join (v1)
 
+  let evicted: Participant | undefined;
   if (room.participants.length >= maxParticipants) {
     // Evict a disconnected "ghost" still lingering in its grace window so a fresh
     // person can take the slot instead of being wrongly told the room is full. Never the host:
@@ -272,6 +273,7 @@ export function joinRoom(
       purgeVerifierSession(ghost.verifierSessionId, 'left');
       ghost.verifierSessionId = undefined;
       room.participants.splice(room.participants.indexOf(ghost), 1);
+      evicted = ghost;
     } else {
       return { error: 'full' };
     }
@@ -283,7 +285,7 @@ export function joinRoom(
   const participant = newParticipant(clientId, ws, role);
   withdrawConsents(room);
   room.participants.push(participant);
-  return { room, participant, resumed: false };
+  return { room, participant, resumed: false, evicted };
 }
 
 /** A guest whose connection is gone, still inside the grace window: join() hands that seat to a

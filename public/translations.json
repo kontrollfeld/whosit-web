@@ -809,6 +809,7 @@
     "{name}: warte auf Zustimmung …": "{name}: waiting for consent …",
     "Ton geht auch an den Server": "Audio also goes to the server",
     "Für alle im Gespräch": "For everyone in the call",
+    "Öffnet sich in einem neuen Fenster": "Opens in a new window",
     "Ausnahme: Zusatzfunktionen wie Untertitel. Sie starten nur, wenn alle im Gespräch zugestimmt haben, und solange sie laufen, seht ihr das.": "Exception: extra features such as subtitles. They only start once everyone in the call has agreed, and you can always see that they are running."
   },
   "fr": {
@@ -1621,6 +1622,7 @@
     "{name}: warte auf Zustimmung …": "{name} : en attente d’accord …",
     "Ton geht auch an den Server": "Le son va aussi au serveur",
     "Für alle im Gespräch": "Pour tous les participants",
+    "Öffnet sich in einem neuen Fenster": "S’ouvre dans une nouvelle fenêtre",
     "Ausnahme: Zusatzfunktionen wie Untertitel. Sie starten nur, wenn alle im Gespräch zugestimmt haben, und solange sie laufen, seht ihr das.": "Exception : des fonctions supplémentaires comme les sous-titres. Elles ne démarrent que si tout le monde a accepté, et vous voyez toujours qu’elles fonctionnent."
   }
 }

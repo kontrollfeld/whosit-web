@@ -1036,7 +1036,12 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   withdrawing and leaving end it and tell the other side; an open action ends after 30 minutes.
   The guest's consent is the core's own dialog, which names the data before the module sees any.
   `ctx.frameOrigins` lists the app origins that may frame the module's page (for
-  `frame-ancestors`). Tested in `test:call-actions`.
+  `frame-ancestors`). What an action started may go on after its panel closed: `ctx.calls.status(token)`
+  (since 2026-12-26, after `redeem` and before `done`; absent in older cores) returns a handle
+  whose `set({ label, text, active, guestPath })` keeps one line of plain text above the picture —
+  for that host and that guest, nobody else in the call — until `clear()` or until one of them
+  leaves; then `set` returns `false` for good. `guestPath`, a page of the module's, makes it a link
+  that opens in a new window, for the guest only. Tested in `test:call-actions`.
 - **Another way to sign in as host** (`hostSignIn` in what `register()` returns, `ctx.hosts`,
   since 2026-12-15): on an instance with a host list, a module may offer a further sign-in — a
   passkey, say. Its `{ label, path, manageLabel }` appears in `/capabilities` (`hostSignIn`, only
