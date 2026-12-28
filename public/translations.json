@@ -1,6 +1,6 @@
 {
   "en": {
-    "Video-, Audio- oder Chat-Anruf, bei dem ihr sicher wisst, mit wem ihr sprecht. Beide Seiten können sich per <strong>EUDI-Wallet</strong> ausweisen — und sehen <strong>vor dem Verbinden</strong>, was geteilt wird.": "A video, audio or chat call where you know for sure who you are talking to. Both sides can identify themselves with their <strong>EUDI wallet</strong> — and see <strong>before connecting</strong> what will be shared.",
+    "Video-, Audio- oder Chat-Anruf, bei dem sich beide Seiten per <strong>EUDI-Wallet</strong> ausweisen können — und <strong>vor dem Verbinden</strong> sehen, was geteilt wird.": "A video, audio or chat call where both sides can identify themselves with their <strong>EUDI wallet</strong> — and see <strong>before connecting</strong> what will be shared.",
     "<strong>Amtlich geprüfte Namen</strong> — nicht selbst eingetippt, sondern per Personalausweis bestätigt.": "<strong>Officially verified names</strong> — not self-typed, but confirmed via national ID.",
     "<strong>Beidseitig &amp; flexibel</strong> — jede Seite kann anonym bleiben oder ausgewählte Daten teilen.": "<strong>Mutual &amp; flexible</strong> — each side can stay anonymous or share selected data.",
     "<strong>Inhalte erst nach Zustimmung</strong> — vorab seht ihr nur, <em>welche</em> Felder geteilt werden, nicht die Werte.": "<strong>Values only after consent</strong> — beforehand you only see <em>which</em> fields will be shared, never the values.",
@@ -353,8 +353,8 @@
     "Rechtliches": "Legal",
     "Datenschutz": "Privacy",
     "Warum whosit?": "Why whosit?",
-    "Du weißt, mit wem du sprichst": "You know who you're talking to",
-    "Beide weisen sich per EUDI-Wallet aus — echte, amtlich geprüfte Namen statt Fantasie.": "Both sides identify via their EUDI wallet — real, officially verified names, not made-up ones.",
+    "Beide können sich ausweisen": "Both sides can show their ID",
+    "Geprüfte Namen aus dem Ausweis in der EUDI-Wallet statt selbst eingetippter. Das Gesicht im Bild wird nicht verglichen.": "Verified names from the ID in the EUDI wallet, not self-typed. The face in the picture is not compared.",
     "Niemand hört mit": "No one listens in",
     "Bild, Ton und Chat laufen direkt zwischen euch — Ende-zu-Ende verschlüsselt, nicht über einen Server.": "Video, audio and chat go directly between you — end-to-end encrypted, not via a server.",
     "Du bestimmst, was du zeigst": "You decide what you share",
@@ -813,7 +813,7 @@
     "Ausnahme: Zusatzfunktionen wie Untertitel. Sie starten nur, wenn alle im Gespräch zugestimmt haben, und solange sie laufen, seht ihr das.": "Exception: extra features such as subtitles. They only start once everyone in the call has agreed, and you can always see that they are running."
   },
   "fr": {
-    "Video-, Audio- oder Chat-Anruf, bei dem ihr sicher wisst, mit wem ihr sprecht. Beide Seiten können sich per <strong>EUDI-Wallet</strong> ausweisen — und sehen <strong>vor dem Verbinden</strong>, was geteilt wird.": "Un appel vidéo, audio ou chat où vous savez avec certitude à qui vous parlez. Chaque partie peut s'identifier avec son <strong>portefeuille EUDI</strong> — et voir <strong>avant la connexion</strong> ce qui sera partagé.",
+    "Video-, Audio- oder Chat-Anruf, bei dem sich beide Seiten per <strong>EUDI-Wallet</strong> ausweisen können — und <strong>vor dem Verbinden</strong> sehen, was geteilt wird.": "Un appel vidéo, audio ou chat où chaque partie peut s'identifier avec son <strong>portefeuille EUDI</strong> — et voir <strong>avant la connexion</strong> ce qui sera partagé.",
     "<strong>Amtlich geprüfte Namen</strong> — nicht selbst eingetippt, sondern per Personalausweis bestätigt.": "<strong>Noms vérifiés officiellement</strong> — non saisis à la main, mais confirmés par la carte d'identité.",
     "<strong>Beidseitig &amp; flexibel</strong> — jede Seite kann anonym bleiben oder ausgewählte Daten teilen.": "<strong>Mutuel &amp; flexible</strong> — chaque partie peut rester anonyme ou partager des données choisies.",
     "<strong>Inhalte erst nach Zustimmung</strong> — vorab seht ihr nur, <em>welche</em> Felder geteilt werden, nicht die Werte.": "<strong>Valeurs seulement après consentement</strong> — au préalable, vous ne voyez que <em>quels</em> champs seront partagés, jamais les valeurs.",
@@ -1166,8 +1166,8 @@
     "Rechtliches": "Informations légales",
     "Datenschutz": "Confidentialité",
     "Warum whosit?": "Pourquoi whosit ?",
-    "Du weißt, mit wem du sprichst": "Vous savez à qui vous parlez",
-    "Beide weisen sich per EUDI-Wallet aus — echte, amtlich geprüfte Namen statt Fantasie.": "Les deux parties s’identifient via leur portefeuille EUDI — de vrais noms vérifiés officiellement.",
+    "Beide können sich ausweisen": "Chacun peut s’identifier",
+    "Geprüfte Namen aus dem Ausweis in der EUDI-Wallet statt selbst eingetippter. Das Gesicht im Bild wird nicht verglichen.": "Des noms vérifiés, issus de la pièce d’identité dans le portefeuille EUDI, et non saisis à la main. Le visage à l’image n’est pas comparé.",
     "Niemand hört mit": "Personne n’écoute",
     "Bild, Ton und Chat laufen direkt zwischen euch — Ende-zu-Ende verschlüsselt, nicht über einen Server.": "La vidéo, l’audio et le chat passent directement entre vous — chiffrés de bout en bout, pas via un serveur.",
     "Du bestimmst, was du zeigst": "Vous décidez ce que vous partagez",

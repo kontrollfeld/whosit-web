@@ -449,7 +449,7 @@ levels, and you can move up one at a time:
   link to this section. The server enforces it: a `set-config` carrying attributes is refused
   (`verifier-disabled`) and the room's defaults are emptied.
 - A permanent **"Testbetrieb ohne Ausweisprüfung"** banner is shown to everyone. The product's
-  promise is that you know who you are talking to; a test call must never pass for a verified one.
+  promise is that both sides can show a verified ID; a test call must never pass for a verified one.
 - Not offered, because each rests on a verified identity: host login (a host gate refuses to
   start together with `none`), in-call credentials, scheduled invitations, the Apple Wallet pass,
   the qualified and the device/phone signature.
