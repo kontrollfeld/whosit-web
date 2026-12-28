@@ -60,6 +60,7 @@ import { derivePseudonym, auditHash } from './pseudonym';
 import { mayHost, hostGateActive, hostGateSize, assertHostGateOrExit } from './host-gate';
 import { mintHostSession, hostSessionAdmits, hostSessionEntry } from './host-session';
 import { staffGateActive, verifyStaffToken } from './staff-token';
+import { fromProxy } from './proxy-secret';
 import { rateLimit, rateLimitFromEnv, clientIp, limitKey } from './rate-limit';
 import { appPagePolicy } from './csp';
 
@@ -445,6 +446,11 @@ function recordVerification(ev: VerificationEvent): void {
 const app = express();
 // SDP/ICE travel over WebSocket, not HTTP — no HTTP route needs a large body, so
 // keep the JSON limit tight (webhook payloads are small) to bound memory/DoS.
+// EUDI_PROXY_SECRET: only what came through the operator's proxy (./proxy-secret). Before everything.
+app.use((req, res, next) => {
+  if (fromProxy(req)) { next(); return; }
+  res.status(403).type('text/plain').send('forbidden');
+});
 app.use(express.json({ limit: '256kb' }));
 
 // Framing policy when the `embed` feature is active:
@@ -1700,8 +1706,12 @@ function wsOriginAllowed(req: http.IncomingMessage): boolean {
 
 const wss = new WebSocketServer({
   server,
+  // Only here. On any path, a proxy rule for one path — /health, say, left open for monitoring
+  // while the rest asks for a password — would be a way in for the whole signalling.
+  path: '/',
   maxPayload: MAX_WS_MESSAGE,
   verifyClient: ({ req }, done) => {
+    if (!fromProxy(req)) return done(false, 403, 'not through the proxy');
     if (wsOriginAllowed(req)) return done(true);
     console.warn(`[ws] rejected cross-origin connection from ${req.headers.origin}`);
     done(false, 403, 'origin not allowed');
@@ -2926,7 +2936,7 @@ loadExtensions().then((resolved) => {
       const w = relyingPartyWarning(RELYING_PARTY);
       if (w) console.log(w);
     }
-    if (TEST_INSTANCE) console.log('Test instance (EUDI_TEST_INSTANCE)');
+    if (TEST_INSTANCE) console.log(`Test instance (${TEST_INSTANCE.testIds ? 'EUDI_TEST_IDS: test IDs are accepted' : 'EUDI_TEST_INSTANCE'})`);
     // A narrowed instance asks for less than its registration permits. Report both, because
     // "which attributes does this instance request" is the first question in any data
     // protection review and the answer is now in two places.

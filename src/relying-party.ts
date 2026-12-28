@@ -78,6 +78,8 @@ export function relyingParty(
 export interface TestInstance {
   /** The brand no registration of its own is set up for here, or null when that does not apply. */
   registrationMissing: string | null;
+  /** Test IDs are accepted (EUDI_TEST_IDS): the page says that a name proves nothing here. */
+  testIds: boolean;
 }
 
 /**
@@ -86,6 +88,8 @@ export interface TestInstance {
  *   EUDI_TEST_INSTANCE=true          the operator says: this is for trying things out.
  *   EUDI_TEST_INSTANCE=unregistered  the same, and the brand has no registration of its own yet:
  *                                    the ID request runs under somebody else's.
+ *   EUDI_TEST_IDS=true               test IDs are accepted, whatever else the instance is for: a
+ *                                    live service on a sandbox trust list, for one.
  *
  * Why the page says it all the time: a test instance looks exactly like a live one, down to the
  * name in its header. Whoever is invited to one should know before they reach for their wallet,
@@ -99,9 +103,12 @@ export function testInstance(
   d: RelyingPartyDisclosure,
   env: NodeJS.ProcessEnv = process.env,
 ): TestInstance | null {
+  const testIds = /^(1|true|yes)$/.test((env.EUDI_TEST_IDS || '').trim().toLowerCase());
   const value = (env.EUDI_TEST_INSTANCE || '').trim().toLowerCase();
-  if (!/^(1|true|yes|unregistered)$/.test(value)) return null;
-  return { registrationMissing: value === 'unregistered' ? d.onBehalfOf : null };
+  if (!/^(1|true|yes|unregistered)$/.test(value)) {
+    return testIds ? { registrationMissing: null, testIds } : null;
+  }
+  return { testIds, registrationMissing: value === 'unregistered' ? d.onBehalfOf : null };
 }
 
 /**

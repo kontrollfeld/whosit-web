@@ -244,7 +244,8 @@ function applyTestInstance() {
   banner.hidden = !testInstance || verifierOff;
   const missing = testInstance && testInstance.registrationMissing;
   document.getElementById('testinstance-text').textContent = [
-    relyingPartySentence() || t('Diese Instanz ist zum Ausprobieren da.'),
+    testInstance && testInstance.testIds ? t('Hier zählen auch Testausweise. Ein angezeigter Name beweist nicht, wer jemand ist.') : '',
+    relyingPartySentence() || (testInstance && testInstance.testIds ? '' : t('Diese Instanz ist zum Ausprobieren da.')),
     missing ? t('Für {brand} ist noch keine eigene Registrierung hinterlegt.', { brand: missing }) : '',
   ].filter(Boolean).join(' ');
 }
