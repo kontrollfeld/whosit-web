@@ -26,9 +26,7 @@
  *
  * Text only, escaped here; nothing in either file can add markup.
  */
-import fs from 'fs';
-import path from 'path';
-import type { Imprint, OperatorPagesConfig } from './operator-pages';
+import { readOperatorFile, type Imprint, type OperatorPagesConfig } from './operator-pages';
 
 /** The legal bases an operator can choose (Art. 6(1) GDPR). */
 export const RECHTSGRUNDLAGEN = {
@@ -81,8 +79,8 @@ export function parsePrivacy(raw: unknown): { details: PrivacyDetails } | { fehl
 
 /** datenschutz.json from the operator's directory, read per request like everything there. */
 export function readPrivacy(cfg: OperatorPagesConfig): { details: PrivacyDetails } | { fehler: string } | null {
-  let text: string;
-  try { text = fs.readFileSync(path.join(cfg.dir, 'datenschutz.json'), 'utf8'); } catch { return null; }
+  const text = readOperatorFile(cfg.dir, 'datenschutz.json');
+  if (text === null) return null;
   try { return parsePrivacy(JSON.parse(text)); } catch { return { fehler: 'kein gültiges JSON' }; }
 }
 

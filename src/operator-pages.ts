@@ -23,6 +23,46 @@
 import fs from 'fs';
 import path from 'path';
 
+/** `full` with every link followed, or null when it does not exist. */
+const real = (full: string): string | null => { try { return fs.realpathSync(full); } catch { return null; } };
+const within = (dir: string, p: string): boolean => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+
+/**
+ * Whether the operator's directory contains the data directory (EUDI_DATA_DIR). Nothing is served
+ * from it then: everything below it is public, and the data directory holds keys and records.
+ */
+export function holdsDataDir(cfg: OperatorPagesConfig, env: NodeJS.ProcessEnv = process.env): boolean {
+  const base = env.EUDI_DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(process.cwd(), 'data'));
+  const dir = real(cfg.dir), data = real(base);
+  return !!dir && !!data && within(dir, data);
+}
+
+/**
+ * A plain file that really lies in the operator's directory — the one test every file from there
+ * passes before it is served. The directory itself may be a link (a release that is switched over),
+ * and links inside it may point to each other; a link that leads out of it is not served. Whoever
+ * may publish pages is not thereby allowed to publish the rest of the disk.
+ */
+function isServable(cfg: OperatorPagesConfig, full: string): boolean {
+  const dir = real(cfg.dir), file = real(full);
+  if (!dir || !file || !within(dir, file) || holdsDataDir(cfg)) return false;
+  try { return fs.statSync(file).isFile(); } catch { return false; }
+}
+
+/** The text of a settings file in the operator's directory, under the same rule; null without one. */
+export function readOperatorFile(dir: string, name: string): string | null {
+  const full = path.join(dir, name);
+  if (!isServable({ dir, available: [] }, full)) return null;
+  try { return fs.readFileSync(full, 'utf8'); } catch { return null; }
+}
+
+/** The same for a path below /operator/. */
+export function isOperatorFile(cfg: OperatorPagesConfig, urlPath: string): boolean {
+  let p: string;
+  try { p = decodeURIComponent(urlPath); } catch { return false; }
+  return !p.includes('\0') && isServable(cfg, path.join(cfg.dir, p));
+}
+
 /** Pages an operator may provide. The name is both the file name and the URL path. */
 export const OPERATOR_PAGES = ['impressum', 'datenschutz', 'presse'] as const;
 export type OperatorPage = (typeof OPERATOR_PAGES)[number];
@@ -51,7 +91,7 @@ export function readOperatorPages(env: NodeJS.ProcessEnv = process.env): Operato
   try {
     available = OPERATOR_PAGES.filter((p) => {
       const full = path.join(dir, `${p}.html`);
-      try { return fs.statSync(full).isFile(); } catch { return false; }
+      return isServable({ dir, available: [] }, full);
     });
     // An imprint given as details counts as provided — see readImprint below.
     if (!available.includes('impressum')) {
@@ -75,8 +115,7 @@ export function resolveOperatorPage(cfg: OperatorPagesConfig, urlPath: string): 
   // the directory must not have to restart the service for it — and if they did, they would first
   // see a 404 and go looking for the mistake somewhere else entirely. A stat() per request is nothing next to reading the file.
   const full = path.join(cfg.dir, `${name}.html`);
-  try { if (!fs.statSync(full).isFile()) return null; } catch { return null; }
-  return full;
+  return isServable(cfg, full) ? full : null;
 }
 
 /**
@@ -93,9 +132,7 @@ export type OperatorMedia = (typeof OPERATOR_MEDIA)[number];
 
 /** Which media files exist right now. Checked per request, like the pages. */
 export function availableMedia(cfg: OperatorPagesConfig): OperatorMedia[] {
-  return OPERATOR_MEDIA.filter((m) => {
-    try { return fs.statSync(path.join(cfg.dir, 'media', `${m}.mp4`)).isFile(); } catch { return false; }
-  });
+  return OPERATOR_MEDIA.filter((m) => isServable(cfg, path.join(cfg.dir, 'media', `${m}.mp4`)));
 }
 
 /**
@@ -114,7 +151,7 @@ export function availableMedia(cfg: OperatorPagesConfig): OperatorMedia[] {
  */
 export function resolveOperatorHome(cfg: OperatorPagesConfig): string | null {
   const full = path.join(cfg.dir, 'start.html');
-  try { return fs.statSync(full).isFile() ? full : null; } catch { return null; }
+  return isServable(cfg, full) ? full : null;
 }
 
 /**
@@ -149,10 +186,6 @@ const ROOT_FILE = /^[a-z0-9][a-z0-9._-]*\.(txt|xml|ico)$/i;
 const RESERVED = new Set(['start', '404']);
 const MAX_DEPTH = 4;
 
-function isFile(full: string): boolean {
-  try { return fs.statSync(full).isFile(); } catch { return false; }
-}
-
 /** Resolve a request path to a page or root file of the operator's site, or null. */
 export function resolveOperatorSitePath(cfg: OperatorPagesConfig, urlPath: string): string | null {
   let p: string;
@@ -161,20 +194,20 @@ export function resolveOperatorSitePath(cfg: OperatorPagesConfig, urlPath: strin
   if (segments.length === 1 && segments[0] === '') return null;   // "/" belongs to the start page
   if (segments.length === 1 && ROOT_FILE.test(segments[0])) {
     const full = path.join(cfg.dir, segments[0]);
-    return isFile(full) ? full : null;
+    return isServable(cfg, full) ? full : null;
   }
   if (segments.length > MAX_DEPTH || !segments.every((s) => PAGE_SEGMENT.test(s))) return null;
   if (segments.length === 1 && RESERVED.has(segments[0])) return null;
   const base = path.join(cfg.dir, ...segments);
-  if (isFile(`${base}.html`)) return `${base}.html`;
+  if (isServable(cfg, `${base}.html`)) return `${base}.html`;
   const index = path.join(base, 'index.html');
-  return isFile(index) ? index : null;
+  return isServable(cfg, index) ? index : null;
 }
 
 /** The operator's 404 page, if there is one. */
 export function resolveOperatorNotFound(cfg: OperatorPagesConfig): string | null {
   const full = path.join(cfg.dir, '404.html');
-  return isFile(full) ? full : null;
+  return isServable(cfg, full) ? full : null;
 }
 
 /** redirects.json, re-read only when the file changes. A broken file is reported once and then
@@ -192,6 +225,7 @@ export function resolveOperatorRedirect(cfg: OperatorPagesConfig, urlPath: strin
   const file = path.join(cfg.dir, 'redirects.json');
   let key: string;
   try {
+    if (!isServable(cfg, file)) throw new Error('not there');
     const st = fs.statSync(file);
     key = `${st.dev}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
   } catch { redirectCache = null; return null; }
@@ -271,9 +305,8 @@ export function parseImprint(raw: unknown): { imprint: Imprint } | { fehler: str
 
 /** The imprint from the operator's directory, read per request like everything here. */
 export function readImprint(cfg: OperatorPagesConfig): { imprint: Imprint } | { fehler: string } | null {
-  const full = path.join(cfg.dir, 'impressum.json');
-  let text: string;
-  try { text = fs.readFileSync(full, 'utf8'); } catch { return null; }
+  const text = readOperatorFile(cfg.dir, 'impressum.json');
+  if (text === null) return null;
   try { return parseImprint(JSON.parse(text)); } catch { return { fehler: 'kein gültiges JSON' }; }
 }
 

@@ -24,8 +24,7 @@
  * HTML, not even where the client inserts a dictionary entry as markup. An invalid file is not
  * half-applied; it is ignored as a whole, and the reason is logged and published as `fehler`.
  */
-import fs from 'fs';
-import path from 'path';
+import { readOperatorFile } from './operator-pages';
 
 export interface OperatorUi {
   vorauswahl?: { anfragen?: string[]; teilen?: string[] };
@@ -113,7 +112,7 @@ export function parseOperatorUi(raw: unknown, erlaubt: readonly string[]): { ui:
 /** The file from the operator's directory, or null when there is none. Read per request. */
 export function readOperatorUi(dir: string | null, erlaubt: readonly string[]): { ui: OperatorUi } | { fehler: string } | null {
   if (!dir) return null;
-  let text: string;
-  try { text = fs.readFileSync(path.join(dir, 'oberflaeche.json'), 'utf8'); } catch { return null; }
+  const text = readOperatorFile(dir, 'oberflaeche.json');
+  if (text === null) return null;
   try { return parseOperatorUi(JSON.parse(text), erlaubt); } catch { return { fehler: 'kein gültiges JSON' }; }
 }

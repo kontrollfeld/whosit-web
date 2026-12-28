@@ -21,7 +21,7 @@ import { WebSocketServer, WebSocket, type RawData } from 'ws';
 
 import fs from 'fs';
 import { readBranding, brandHtml } from './branding';
-import { readOperatorPages, resolveOperatorPage, resolveOperatorHome, availableMedia, OPERATOR_PAGES,
+import { readOperatorPages, holdsDataDir, isOperatorFile, resolveOperatorPage, resolveOperatorHome, availableMedia, OPERATOR_PAGES,
   readImprint, renderImprint, resolveOperatorSitePath, resolveOperatorRedirect, resolveOperatorNotFound } from './operator-pages';
 import { readOperatorUi } from './operator-ui';
 import { readPrivacy, renderPrivacy, type PrivacyFacts } from './privacy-notice';
@@ -822,10 +822,13 @@ if (OPERATOR) {
   });
   // Everything else in the directory: images, the logo package, downloads. Read-only, and only
   // below /operator/ so it can never collide with a route of the application.
-  app.use('/operator', express.static(OPERATOR.dir, {
+  const operatorFiles = express.static(OPERATOR.dir, {
     index: false,
     setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache'),
-  }));
+  });
+  app.use('/operator', (req, res, next) => {
+    if (isOperatorFile(OPERATOR, req.path)) operatorFiles(req, res, next); else next();
+  });
 }
 
 if (BRANDING) {
@@ -2943,6 +2946,7 @@ loadExtensions().then((resolved) => {
     // surface when a visitor clicks the imprint — and an instance without an imprint is a legal
     // problem, not a cosmetic one.
     if (OPERATOR) {
+      if (holdsDataDir(OPERATOR)) console.warn(`⚠️  EUDI_OPERATOR_PAGES (${OPERATOR.dir}) contains the data directory — nothing is served from it. Put the pages in a directory of their own.`);
       const missing = OPERATOR_PAGES.filter((x) => !OPERATOR.available.includes(x));
       console.log(`Operator pages: ${OPERATOR.available.join(', ') || 'NONE FOUND'} in ${OPERATOR.dir}`
         + (missing.length ? ` — not provided: ${missing.join(', ')}` : ''));

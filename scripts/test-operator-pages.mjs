@@ -20,9 +20,9 @@
  * Usage: npm run test:operatorpages
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, renameSync, utimesSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, rmSync, renameSync, utimesSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const PORT_WITH = 3991;
 const PORT_WITHOUT = 3992;
@@ -404,6 +404,30 @@ try {
       `HTTP ${plainShort.status}`);
     const plainRobots = await body(PORT_WITHOUT, '/robots.txt');
     check('without the variable /robots.txt stays a 404', plainRobots.status === 404, `HTTP ${plainRobots.status}`);
+  }
+
+  console.log('\nA link that leads out of the directory');
+  {
+    const outside = mkdtempSync(join(tmpdir(), 'whosit-outside-'));
+    writeFileSync(join(outside, 'secret.json'), '{"PRIVATE":true}');
+    mkdirSync(join(outside, 'sub')); writeFileSync(join(outside, 'sub', 'index.html'), 'PRIVATE');
+    symlinkSync(outside, join(dir, 'abs'));
+    symlinkSync(join('..', basename(outside)), join(dir, 'rel')); // both lie in the temp directory
+    symlinkSync(join(outside, 'secret.json'), join(dir, 'humans.txt'));
+    symlinkSync(outside, join(dir, 'verweis'));
+    symlinkSync(join(outside, 'secret.json'), join(dir, 'link.html'));
+    for (const p of ['/operator/abs/secret.json', '/operator/rel/secret.json', '/operator/humans.txt', '/humans.txt', '/verweis/sub', '/link', '/operator/%2e%2e/' + basename(outside) + '/secret.json']) {
+      const x = await body(PORT_WITH, p);
+      check(`${p} is not served`, x.status === 404 && !x.text.includes('PRIVATE'), `HTTP ${x.status}`);
+    }
+    const redirects = join(dir, 'redirects.json');
+    rmSync(redirects, { force: true });
+    writeFileSync(join(outside, 'redirects.json'), '{"/from-outside":"/faq"}');
+    symlinkSync(join(outside, 'redirects.json'), redirects);
+    const moved = await fetch(`http://localhost:${PORT_WITH}/from-outside`, { redirect: 'manual' });
+    check('nor is a settings file read through one', moved.status === 404, `HTTP ${moved.status}`);
+    writeFileSync(join(dir, 'innen.txt'), 'INSIDE'); symlinkSync('innen.txt', join(dir, 'innen-link.txt'));
+    check('a link within the directory still works', (await body(PORT_WITH, '/innen-link.txt')).text === 'INSIDE');
   }
 
   console.log('\nWithout the variable — nothing may change');
