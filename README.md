@@ -322,6 +322,23 @@ left is a warning.
   Art. 5b, Implementing Regulation 2025/848, from 2026-12-24), it needs its own access and
   registration certificate; whoever runs the instance for it is the intermediary.
 
+**A purpose of your own, without a code change.** The policies in `src/wrp-policy.ts` are a fixed
+menu. If you registered a purpose that is not on it, set `EUDI_WRP_POLICY=own-registration`: purpose
+and attributes then come from your certificate.
+
+- **The registrar's signature replaces the review in source.** The app checks it against the CAs
+  pinned in `src/registrar-cas.ts` (today the EUDI Hub's, live and sandbox) before it believes a
+  word of the certificate. No signature, no certificate or an expired one: the server does not start,
+  and a certificate that expires while it runs ends every wallet request.
+- **Only attributes this code knows** (`KNOWN_PID_ATTRIBUTES`). An entry with any other claim is left
+  out and named at startup.
+- **Sets, not single attributes.** An entry authorizes exactly its claims. The setup page therefore
+  moves between the registered sets, and the server reduces any other request to a registered part of
+  it, never completes it. `/wrp-policy` lists the sets (`registeredSelections`).
+- **Register the full set first, then the two names alone.** The host shows and signs in with the
+  second one. `npm run wrprc:credentials -- --own given_name,family_name,birth_date` prints the
+  entries. One format is enough; the app asks only in the formats the certificate lists.
+
 **Alternative: request it through EUDIPLO.** EUDIPLO 10 can request a certificate for a single
 verifier config from the EUDI Hub (EUDIPLO UI, with a portal token of your organisation) and
 keeps it in the config (`registration_cert.jwt`). The app registers each PID config with the

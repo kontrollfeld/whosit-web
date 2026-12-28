@@ -44,7 +44,7 @@ import {
   resolveAttributes, partitionAttributes, PolicyViolationError, policyDescriptor,
   isDerived, requiresWalletPresentation, wrpStrict, WRP_PURPOSE_ID,
   activePolicyName, assertPolicyOrExit, assertNarrowOrExit, ALLOWED_PID_ATTRIBUTES, policyCatalog,
-  HOST_NAME_ATTRIBUTES,
+  HOST_NAME_ATTRIBUTES, WIDEST_REQUEST, OWN_REGISTRATION,
 } from './wrp-policy';
 
 // Very early, before any server is built: an unknown policy name must not end in a silent
@@ -148,7 +148,8 @@ function auditPolicyViolation(
   });
 }
 /**
- * The widest PID config this instance may ask for: every attribute its policy allows.
+ * The widest PID config this instance may ask for: every attribute its policy allows (under
+ * `own-registration` the widest set the certificate lists).
  *
  * Registered once at startup, not first at the first call — so that EUDIPLO has issued (or
  * refused) the registration certificate before anyone scans a QR code, and the status report
@@ -157,7 +158,7 @@ function auditPolicyViolation(
  */
 let scopeConfigId: string | null = null;
 async function registerScopeConfig(): Promise<void> {
-  const attrs = [...policyDescriptor().allowedAttributes] as SemanticAttr[];
+  const attrs = [...WIDEST_REQUEST] as SemanticAttr[];
   if (!requiresWalletPresentation(attrs)) return;
   const profiles = profilesFor(attrs);
   const id = configId(profiles.map((p) => p.id), attrs);
@@ -1312,7 +1313,9 @@ app.get('/wrp-policy', publicCors, (_req, res) => {
 // EUDI_WRP_POLICY from. Public like /wrp-policy: it is source code, published.
 app.get('/wrp-policies', publicCors, (_req, res) => {
   res.set('Cache-Control', 'public, max-age=300');
-  res.json({ policies: policyCatalog() });
+  // `ownRegistration`: the name to select when purpose and attributes come from the party's own
+  // registration certificate instead of this list.
+  res.json({ policies: policyCatalog(), ownRegistration: OWN_REGISTRATION });
 });
 
 // The in-call credential catalog (display data only — labels + field names, no DCQL

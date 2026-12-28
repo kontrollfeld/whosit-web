@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Kontrollfeld GmbH
 // SPDX-License-Identifier: AGPL-3.0-or-later
 /**
- * WRP policy — the regulatory boundary of this Relying Party, in one dependency-free file.
+ * WRP policy — the regulatory boundary of this Relying Party, in one file.
  *
  * To be an approvable Wallet Relying Party under eIDAS 2.0 (EU 2024/1183) / the ARF, this
  * service must NOT act as an open proxy for arbitrary identity queries. So the set of
- * attributes a client may ever cause this service to ask a wallet for is fixed HERE, at compile
- * time, and cannot be widened by any request, room config, embed parameter or env var.
+ * attributes a client may ever cause this service to ask a wallet for is fixed HERE, before the
+ * first request, and cannot be widened by any request, room config or embed parameter.
  *
  * Why its own module (and not, say, inside eudiplo.ts): this is the one artifact an
  * auditor should be able to read end-to-end without following imports. Both the transport
@@ -15,13 +15,19 @@
  * this single source of truth. `eudiplo.ts` re-exports it for convenience.
  *
  * Two properties matter and are tested by construction:
- *   1. `ALLOWED_PID_ATTRIBUTES` is the ONLY place the permitted set is written down.
+ *   1. `ALLOWED_PID_ATTRIBUTES` is the ONLY place the permitted set is decided.
  *   2. Nothing outside it can reach a wallet — see the egress gate in `eudiplo.ts`.
  *
- * WHAT IS CONFIGURABLE, AND WHAT IS NOT. No env var can ever WIDEN what a wallet is asked.
- * That property is unchanged and load-bearing. What an operator may do is SELECT among the
- * named policies written down below (`EUDI_WRP_POLICY`) — each one reviewed, committed, and
- * readable in this same file.
+ * WHAT IS CONFIGURABLE, AND WHAT IS NOT. No operator can WIDEN what a wallet is asked on their
+ * own word. That property is load-bearing. What an operator may do is SELECT (`EUDI_WRP_POLICY`):
+ *
+ *   - one of the named policies written down below — each one reviewed, committed, and readable
+ *     in this same file; or
+ *   - `own-registration`: purpose and attributes come out of this party's own registration
+ *     certificate. Then the REGISTRAR's word stands where the reviewed source stands otherwise.
+ *     The certificate is believed only after its signature was checked against the registrar CAs
+ *     pinned in ./registrar-cas; there is no variable to name another one. See
+ *     ./registered-purpose, which is the other file to read.
  *
  * Why selection and not free configuration: a second deployment can serve a different legal
  * entity (an authority under its own WRP registration) whose lawful attribute set differs
@@ -29,13 +35,15 @@
  * controls the deployment and break the "read one file end-to-end" promise above. Letting it
  * pick from a fixed menu keeps both: the menu is here, in code, and every entry is bounded by
  * `KNOWN_PID_ATTRIBUTES` — which in turn cannot grow without a mapping in
- * `credential-profiles.ts`, because `MDOC_KEYS`/`SDJWT_PATHS` are `Record<SemanticAttr, …>`
- * and the compiler refuses an unmapped attribute.
+ * `pid-claims.ts`, because `MDOC_KEYS`/`SDJWT_PATHS` are `Record<SemanticAttr, …>`
+ * and the compiler refuses an unmapped attribute. The vocabulary bounds `own-registration` too.
  *
  * The other knob is `EUDI_WRP_STRICT`: whether an out-of-scope REQUEST is refused outright or
  * quietly narrowed to the whitelist. Both modes send the wallet exactly the same thing —
  * the knob changes error reporting, never data minimisation. See `wrpStrict()`.
  */
+import { loadRegistrationCert } from './registration-cert';
+import { readRegisteredPurpose, sameSet, type PidFormat, type RegisteredPurpose } from './registered-purpose';
 
 /**
  * Attributes an approved WRP may request for the purpose declared in `WRP_PURPOSE_ID`.
@@ -51,7 +59,7 @@
 /**
  * The complete vocabulary this codebase can put into a wallet request — the OUTER bound.
  * No policy below may exceed it, and it cannot grow without a claim mapping in
- * `credential-profiles.ts` (`MDOC_KEYS`/`SDJWT_PATHS` are `Record<SemanticAttr, …>`, so the
+ * `pid-claims.ts` (`MDOC_KEYS`/`SDJWT_PATHS` are `Record<SemanticAttr, …>`, so the
  * compiler rejects an unmapped addition). Being listed here does NOT make an attribute
  * requestable — only a policy that names it does.
  */
@@ -191,7 +199,7 @@ export const WRP_POLICIES: Record<string, WrpPolicy> = {
    *
    * One attribute, `pid_all`, rather than the parts: a registration certificate authorizes an
    * exact claims array, so a host picking a subset would build a request no certificate lists.
-   * The order of the claims is fixed in `credential-profiles.ts` (FULL_PID) and is the order the
+   * The order of the claims is fixed in `pid-claims.ts` (FULL_PID) and is the order the
    * certificate has to list them in.
    */
   'pid-full-sandbox': {
@@ -241,19 +249,70 @@ WRP_POLICIES['lhd-buergerservice'] = WRP_POLICIES['kommune-buergerservice'];
 
 /** Selected per deployment. An unknown name must stop the server — see assertPolicyOrExit. */
 const POLICY_NAME = (process.env.EUDI_WRP_POLICY || 'p2p-call').trim();
-const ACTIVE: WrpPolicy = WRP_POLICIES[POLICY_NAME] ?? WRP_POLICIES['p2p-call'];
+
+/**
+ * The policy that is not written down here: purpose and attributes come from this party's own
+ * registration certificate (EUDI_REGISTRATION_CERT / _FILE).
+ *
+ * Why it exists: a registration is granted per party and purpose. With a menu in source, every
+ * party that registers a purpose of its own would need a release of this code — in which somebody
+ * types off what the registrar has already signed.
+ *
+ * Read ONCE, at start: a changed certificate takes effect with a restart, like any policy.
+ */
+export const OWN_REGISTRATION = 'own-registration';
+export function ownRegistration(): boolean {
+  return POLICY_NAME === OWN_REGISTRATION;
+}
+
+/** Of the vocabulary, what a wallet can be asked for at all (the rest is derived, see below). */
+const WALLET_VOCABULARY = KNOWN_PID_ATTRIBUTES.filter((a) => a !== 'pseudonym_id');
+
+let registrationProblem: string | null = null;
+function readOwnRegistration(): RegisteredPurpose | null {
+  try {
+    const cert = loadRegistrationCert();
+    if (!cert) throw new Error('no certificate configured — set EUDI_REGISTRATION_CERT_FILE or EUDI_REGISTRATION_CERT');
+    return readRegisteredPurpose(cert.jwt, WALLET_VOCABULARY);
+  } catch (e: any) {
+    registrationProblem = e?.message || String(e);
+    return null;
+  }
+}
+const REGISTERED = ownRegistration() ? readOwnRegistration() : null;
+
+/**
+ * An `own-registration` policy as a WrpPolicy. Without an accepted certificate it permits NOTHING —
+ * never the default policy's attributes — and the server does not start (assertPolicyOrExit).
+ *
+ * No `pseudonym_id`: a certificate cannot list what no wallet delivers, so it cannot authorize it.
+ */
+function registeredPolicy(r: RegisteredPurpose | null): WrpPolicy {
+  return {
+    purposeId: OWN_REGISTRATION,
+    purposeText: r?.text ?? '',
+    complianceNote: r?.environment === 'sandbox'
+      ? 'Nur im Sandbox-Betrieb: Zweck und Angaben stammen aus einer Test-Registrierung.'
+      : 'Zweck und Angaben stammen aus der amtlichen Registrierung dieses Anbieters.',
+    attributes: KNOWN_PID_ATTRIBUTES.filter((a) => r?.selections.some((s) => s.attributes.includes(a))),
+    status: r?.environment === 'live' ? 'registered' : 'sandbox-only',
+  };
+}
+
+const ACTIVE: WrpPolicy = ownRegistration()
+  ? registeredPolicy(REGISTERED)
+  : WRP_POLICIES[POLICY_NAME] ?? WRP_POLICIES['p2p-call'];
 
 export function activePolicyName(): string {
-  return WRP_POLICIES[POLICY_NAME] ? POLICY_NAME : 'p2p-call';
+  return ownRegistration() || WRP_POLICIES[POLICY_NAME] ? POLICY_NAME : 'p2p-call';
 }
 
 /**
  * `EUDI_WRP_NARROW` — per-instance NARROWING within the selected policy.
  *
- * The rule at the top of this file is unchanged and stays load-bearing: no environment
- * variable may ever WIDEN what a wallet is asked. This one cannot. It is intersected with
- * the active policy, never unioned, so the result is always a SUBSET of a set that was
- * written down, reviewed and committed above.
+ * The rule at the top of this file stays load-bearing: no operator WIDENS what a wallet is
+ * asked. This variable cannot. It is intersected with the active policy, never unioned, so the
+ * result is always a SUBSET of a set that was reviewed above or signed by the registrar.
  *
  * Why it exists: an instance runs under one registration but serves a single purpose, and that
  * purpose is often narrower than the registration. The registration is drawn wide enough to
@@ -289,6 +348,24 @@ export function wrpNarrowed(): boolean {
  * would say so. Called from the server's startup path.
  */
 export function assertPolicyOrExit(log: (m: string) => void = console.error): void {
+  if (ownRegistration()) {
+    if (!REGISTERED) {
+      log(
+        `FATAL: EUDI_WRP_POLICY="${OWN_REGISTRATION}" takes purpose and attributes from the ` +
+          `registration certificate, and it cannot be used: ${registrationProblem}. ` +
+          `Without it this instance may ask a wallet for nothing — hence the abort.`,
+      );
+      process.exit(1);
+    }
+    for (const line of REGISTERED.ignored) log(`⚠️  Registration certificate, not used: ${line}`);
+    if (REGISTERED.environment === 'sandbox') {
+      log(
+        '⚠️  The registration certificate is one of the registrar\'s SANDBOX. Run this instance ' +
+          'against a sandbox verifier only; production needs the live registration.',
+      );
+    }
+    return;
+  }
   const p = WRP_POLICIES[POLICY_NAME];
   if (p?.status === 'sandbox-only') {
     // Not fatal: running it against a sandbox verifier is what the entry is for. Said at every
@@ -302,7 +379,7 @@ export function assertPolicyOrExit(log: (m: string) => void = console.error): vo
   if (p) return;
   log(
     `FATAL: EUDI_WRP_POLICY="${POLICY_NAME}" is not a known WRP policy. ` +
-      `Known: [${Object.keys(WRP_POLICIES).join(', ')}]. ` +
+      `Known: [${[...Object.keys(WRP_POLICIES), OWN_REGISTRATION].join(', ')}]. ` +
       `Silently falling back to the default policy would run this instance under the wrong ` +
       `registration — hence the abort.`,
   );
@@ -323,6 +400,36 @@ export const ALLOWED_PID_ATTRIBUTES: readonly AllowedPidAttribute[] =
   KNOWN_PID_ATTRIBUTES.filter(
     (a) => ACTIVE.attributes.includes(a) && (NARROW.length === 0 || NARROW.includes(a)),
   );
+
+/**
+ * Under `own-registration`: the sets of attributes that may be asked TOGETHER, in the
+ * certificate's order. `null` under every other policy, where any combination may be asked.
+ *
+ * A certificate authorizes exact claim sets. "Name and date of birth" does not authorize the name
+ * alone, and the wallet refuses a request no entry lists. So the gates below accept a registered
+ * set as a whole, and reduce anything else to a registered part of it — or to nothing. They never
+ * complete it to a registered set: that would ask a person for more than the host chose.
+ */
+export const REGISTERED_SELECTIONS: readonly (readonly AllowedPidAttribute[])[] | null = ownRegistration()
+  ? (REGISTERED?.selections ?? [])
+    .filter((s) => s.attributes.every((a) => ALLOWED_PID_ATTRIBUTES.includes(a)))
+    .map((s) => ALLOWED_PID_ATTRIBUTES.filter((a) => s.attributes.includes(a)))
+  : null;
+
+function isRegisteredSelection(attrs: readonly AllowedPidAttribute[]): boolean {
+  return !REGISTERED_SELECTIONS || REGISTERED_SELECTIONS.some((s) => sameSet(s, attrs));
+}
+
+/**
+ * The claims the certificate lists for this selection in this format. `null`: it lists none, so
+ * the request must not be made. `undefined`: another policy, which does not fix them.
+ */
+export function registeredClaims(
+  attrs: readonly AllowedPidAttribute[], format: string,
+): (string | number)[][] | null | undefined {
+  if (!ownRegistration()) return undefined;
+  return REGISTERED?.selections.find((s) => sameSet(s.attributes, attrs))?.claims[format as PidFormat] ?? null;
+}
 
 /**
  * Refuse to start on a narrowing that does not fit the selected policy.
@@ -370,6 +477,14 @@ export function assertNarrowOrExit(log: (m: string) => void = console.error): vo
         `[${ALLOWED_PID_ATTRIBUTES.join(', ')}]. Those are computed by this server, not ` +
         `presented by a wallet, so the request would carry no claim and prove nothing. ` +
         `Add at least one of [${ACTIVE.attributes.filter((a) => a !== 'pseudonym_id').join(', ')}].`,
+    );
+    process.exit(1);
+  }
+  if (REGISTERED_SELECTIONS && !REGISTERED_SELECTIONS.length) {
+    log(
+      `FATAL: EUDI_WRP_NARROW leaves [${ALLOWED_PID_ATTRIBUTES.join(', ')}], and the registration ` +
+        `certificate lists no set of attributes made of these alone. It lists: ` +
+        `${(REGISTERED?.selections ?? []).map((s) => `[${s.attributes.join(', ')}]`).join(' ')}.`,
     );
     process.exit(1);
   }
@@ -429,17 +544,46 @@ export const WALLET_REQUESTABLE: readonly AllowedPidAttribute[] = ALLOWED_PID_AT
  * authorizes an exact claims array, so asking for the two names alone would build a request no
  * certificate lists and the wallet would refuse it.
  *
+ * Under `own-registration` it is the smallest registered selection that contains both names.
+ *
  * Empty: the policy asks for no name, and a host list has nothing to compare (assertHostGateOrExit).
  */
 export const HOST_NAME_ATTRIBUTES: readonly AllowedPidAttribute[] =
-  WALLET_REQUESTABLE.includes('given_name') && WALLET_REQUESTABLE.includes('family_name')
-    ? ['given_name', 'family_name']
-    : WALLET_REQUESTABLE.includes('pid_all')
-      ? ['pid_all']
-      : [];
+  REGISTERED_SELECTIONS
+    ? smallest(REGISTERED_SELECTIONS.filter((s) => s.includes('given_name') && s.includes('family_name')))
+      ?? REGISTERED_SELECTIONS.find((s) => s.includes('pid_all'))
+      ?? []
+    : WALLET_REQUESTABLE.includes('given_name') && WALLET_REQUESTABLE.includes('family_name')
+      ? ['given_name', 'family_name']
+      : WALLET_REQUESTABLE.includes('pid_all')
+        ? ['pid_all']
+        : [];
+
+function smallest(list: readonly (readonly AllowedPidAttribute[])[]): readonly AllowedPidAttribute[] | undefined {
+  return [...list].sort((a, b) => a.length - b.length)[0];
+}
 
 /**
- * Purpose binding. ONE purpose, hard-coded: every presentation request this service can
+ * What a new room starts with, per direction: the family name both ways. Under `own-registration`
+ * what comes closest — asked of the guest, the smallest registered selection with the family name
+ * (else the smallest at all); shown by the host, only one that consists of name and age. A host
+ * must not find their own address preselected because the registration is about the guests'.
+ */
+const CONTACT_ATTRIBUTES: readonly AllowedPidAttribute[] = ['given_name', 'family_name', 'age_over_18'];
+export const DEFAULT_REQUESTED: readonly AllowedPidAttribute[] = REGISTERED_SELECTIONS
+  ? smallest(REGISTERED_SELECTIONS.filter((s) => s.includes('family_name'))) ?? smallest(REGISTERED_SELECTIONS) ?? []
+  : ['family_name'];
+export const DEFAULT_DISCLOSED: readonly AllowedPidAttribute[] = REGISTERED_SELECTIONS
+  ? smallest(REGISTERED_SELECTIONS.filter((s) => s.includes('family_name') && s.every((a) => CONTACT_ATTRIBUTES.includes(a)))) ?? []
+  : ['family_name'];
+
+/** The widest set this instance may ask for in ONE request. */
+export const WIDEST_REQUEST: readonly AllowedPidAttribute[] = REGISTERED_SELECTIONS
+  ? [...REGISTERED_SELECTIONS].sort((a, b) => b.length - a.length)[0] ?? []
+  : ALLOWED_PID_ATTRIBUTES;
+
+/**
+ * Purpose binding. ONE purpose per instance: every presentation request this service can
  * emit serves it, which is what makes the whitelist above defensible. The id is the
  * stable key used in the audit log; the text is what the user is shown and what is put
  * into the DCQL `purpose` field for the wallet to display.
@@ -533,6 +677,8 @@ export class PolicyViolationError extends Error {
 /** Marker appended to a rejected name when the set is structurally incoherent rather
  *  than out of scope — so an audit line says WHY, not just WHAT. */
 const NEEDS_WALLET_ATTR = '#requires-a-wallet-attribute';
+/** The same for a set the registration certificate does not list (REGISTERED_SELECTIONS). */
+const NOT_REGISTERED_TOGETHER = '#not-registered-as-this-set';
 
 /**
  * Normalise an allowed set: de-duplicate and return it in canonical (whitelist) order, so
@@ -561,6 +707,9 @@ export function assertAllowedAttributes(attrs: unknown): AllowedPidAttribute[] {
   // result "verified". pseudonym_id supplements a presentation, it cannot be one.
   if (out.length && !requiresWalletPresentation(out)) {
     throw new PolicyViolationError(out.map((a) => a + NEEDS_WALLET_ATTR));
+  }
+  if (out.length && !isRegisteredSelection(out)) {
+    throw new PolicyViolationError(out.map((a) => a + NOT_REGISTERED_TOGETHER));
   }
   return out;
 }
@@ -593,6 +742,14 @@ export function partitionAttributes(attrs: unknown): {
     rejected.push(...allowed.map((a) => a + NEEDS_WALLET_ATTR));
     allowed = [];
   }
+  // A set the certificate does not list: the largest registered part of it, or nothing.
+  if (allowed.length && !isRegisteredSelection(allowed)) {
+    const part = (REGISTERED_SELECTIONS ?? [])
+      .filter((s) => s.every((a) => allowed.includes(a)))
+      .sort((a, b) => b.length - a.length)[0] ?? [];
+    rejected.push(...allowed.filter((a) => !part.includes(a)).map((a) => a + NOT_REGISTERED_TOGETHER));
+    allowed = [...part];
+  }
   return { allowed, rejected: [...new Set(rejected)] };
 }
 
@@ -618,6 +775,9 @@ export function resolveAttributes(attrs: unknown): {
  * purposes exist, what each may ask a wallet, and what stands behind it (`status`). Read by the
  * hosted control plane, which may then select one per instance with EUDI_WRP_POLICY — the same
  * fixed menu, published instead of copied, so an order form cannot offer what no build knows.
+ *
+ * `own-registration` is not in it: it has no attributes until a party brings its certificate. That
+ * this build knows it is said next to the list (`ownRegistration` at /wrp-policies).
  *
  * Says nothing about THIS instance; that is `policyDescriptor()`.
  */
@@ -647,8 +807,15 @@ export function policyDescriptor() {
     status: ACTIVE.status,
     purposeId: WRP_PURPOSE_ID,
     purposeText: WRP_PURPOSE_TEXT,
+    /** The purpose per language where the registration states it in several, else null. */
+    purposeTexts: REGISTERED ? { ...REGISTERED.texts } : null,
     complianceNote: WRP_COMPLIANCE_NOTE,
+    /** Who fixed purpose and attributes: this source code, or the registrar's certificate. */
+    definedBy: ownRegistration() ? 'registration-certificate' : 'source',
     allowedAttributes: [...ALLOWED_PID_ATTRIBUTES],
+    /** The sets that may be asked together, or null: any combination (REGISTERED_SELECTIONS). */
+    registeredSelections: REGISTERED_SELECTIONS ? REGISTERED_SELECTIONS.map((s) => [...s]) : null,
+    defaultSelection: { request: [...DEFAULT_REQUESTED], disclose: [...DEFAULT_DISCLOSED] },
     /**
      * What the REGISTRATION permits, as against what this instance actually asks.
      *

@@ -13,7 +13,7 @@
  */
 import type { DcqlQuery } from './credential-profiles';
 import { normalizeClaims, permittedPidClaimPaths } from './credential-profiles';
-import { PolicyViolationError, WRP_PURPOSE_ID, WRP_PURPOSE_TEXT } from './wrp-policy';
+import { PolicyViolationError, WRP_PURPOSE_ID, WRP_PURPOSE_TEXT, ownRegistration } from './wrp-policy';
 import { createHash } from 'crypto';
 import { decodeJwtPayload, registrationCert, uncoveredCredentials } from './registration-cert';
 
@@ -288,6 +288,15 @@ export type VerifierConfigKind = 'pid' | 'catalog';
  * would contradict the zero-retention architecture even if the data were then discarded.
  */
 function assertPidQueryWithinPolicy(dcql: DcqlQuery): void {
+  // Under `own-registration` the certificate IS the permission (./wrp-policy): once it has run out
+  // (registrationCert() returns null then) or does not list this exact query, nothing is asked.
+  if (ownRegistration()) {
+    const cert = registrationCert();
+    if (!cert) throw new Error('The registration certificate has expired — this instance asks a wallet for nothing until a new one is configured.');
+    if (!dcql.credentials?.length || uncoveredCredentials(dcql, cert.payload).length) {
+      throw new PolicyViolationError(['<query-not-in-registration-certificate>']);
+    }
+  }
   const permitted = permittedPidClaimPaths();
   const rejected: string[] = [];
   for (const cred of dcql.credentials ?? []) {

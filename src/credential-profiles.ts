@@ -26,10 +26,12 @@
  */
 import { createHash } from 'crypto';
 import { effectiveEdition } from './core/edition';
+import { FULL_PID, PID_DOCTYPE, PID_VCT, pidClaimPaths } from './pid-claims';
 import {
   ALLOWED_PID_ATTRIBUTES,
   WALLET_REQUESTABLE,
   isAllowedPidAttribute,
+  registeredClaims,
   type AllowedPidAttribute,
 } from './wrp-policy';
 
@@ -132,22 +134,6 @@ const PRO = effectiveEdition() === 'pro';
 // Examples: 'pid_mdoc,pid_sdjwt' (multi-format) · 'pid_sdjwt' (pin to SD-JWT only).
 const CONFIGURED = (process.env.EUDI_CREDENTIAL_PROFILES || 'pid_mdoc')
   .split(',').map((s) => s.trim()).filter(Boolean);
-const PID_DOCTYPE = process.env.PID_MDOC_DOCTYPE || 'eu.europa.ec.eudi.pid.1';
-/**
- * The mdoc namespace of the national claims: the age groups (`age_over_NN`), `birth_name`,
- * `academic_title`, `source_document_type` and `raw_eid_birth_date` (MDOC_NATIONAL_KEYS). Not the
- * doctype's: the German PID (rulebook 1.0.1) carries them in its national namespace, and only the
- * EU attributes in `eu.europa.ec.eudi.pid.1`. A query for `[eu.europa.ec.eudi.pid.1, age_over_18]`
- * asks a German wallet for a claim it does not hold. Set this to the doctype for a PID that
- * follows the ARF rulebook alone. The name says "age" because the age claim was the first.
- */
-const PID_MDOC_AGE_NAMESPACE = process.env.PID_MDOC_AGE_NAMESPACE || 'eu.europa.ec.eudi.pid.de.1';
-for (const [name, value] of [['PID_MDOC_DOCTYPE', PID_DOCTYPE], ['PID_MDOC_AGE_NAMESPACE', PID_MDOC_AGE_NAMESPACE]]) {
-  if (!/^[A-Za-z0-9._-]{1,128}$/.test(value)) throw new Error(`${name}: not a namespace (${JSON.stringify(value)})`);
-}
-// In the German sandbox the SD-JWT PID is issued with vct `urn:eudi:pid:de:1` by
-// preprod.pid-provider.bundesdruckerei.de.
-const PID_VCT = process.env.PID_SDJWT_VCT || 'urn:eudi:pid:de:1';
 /**
  * Trust lists (ids of lists managed by the EUDIPLO instance, comma-separated) against which
  * the verifier checks the issuer of a presented PID — see `trusted_authorities` on
@@ -180,91 +166,6 @@ const TRUST_LIST_IDS = (process.env.EUDI_TRUST_LIST_IDS || '')
 // fixed list would silently discard the value under a policy that permits, say, `address` —
 // requested, presented, thrown away, and nobody would see why.
 const CANONICAL_KEYS: readonly SemanticAttr[] = WALLET_REQUESTABLE;
-
-/**
- * Every attribute of the German PID (rulebook 1.0.1), for `pid_all`: its mdoc element and its
- * SD-JWT VC path. The ORDER is part of the contract — it is the order of the claims in the query,
- * and a registration certificate authorizes an exact claims array, order included (see
- * ./registration-cert). Changing it, or adding a row, needs a new certificate for every instance
- * on the policy that uses it.
- *
- * The mdoc column serves the response side only: a request for `pid_all` goes out as SD-JWT VC
- * (`profilesFor`), and a wallet may still answer a combined request in either format.
- *
- * Left out on purpose: what the German PID does not carry (portrait, sex, document number,
- * expiry and issuance date, the address as one string) and `status`, which is not a claim a
- * verifier requests.
- */
-const FULL_PID: ReadonlyArray<{ mdoc: string; sdjwt: string[] }> = [
-  { mdoc: 'family_name', sdjwt: ['family_name'] },
-  { mdoc: 'given_name', sdjwt: ['given_name'] },
-  { mdoc: 'birth_date', sdjwt: ['birthdate'] },
-  // mdoc: a map whose only entry is `locality`; requested whole, since an mdoc path has two parts.
-  { mdoc: 'place_of_birth', sdjwt: ['place_of_birth', 'locality'] },
-  { mdoc: 'nationality', sdjwt: ['nationalities'] },
-  { mdoc: 'resident_street', sdjwt: ['address', 'street_address'] },
-  { mdoc: 'resident_postal_code', sdjwt: ['address', 'postal_code'] },
-  { mdoc: 'resident_city', sdjwt: ['address', 'locality'] },
-  { mdoc: 'resident_state', sdjwt: ['address', 'region'] },
-  { mdoc: 'resident_country', sdjwt: ['address', 'country'] },
-  { mdoc: 'issuing_authority', sdjwt: ['issuing_authority'] },
-  { mdoc: 'issuing_country', sdjwt: ['issuing_country'] },
-  { mdoc: 'birth_name', sdjwt: ['birth_name'] },
-  { mdoc: 'source_document_type', sdjwt: ['source_document_type'] },
-  { mdoc: 'age_over_12', sdjwt: ['age_equal_or_over', '12'] },
-  { mdoc: 'age_over_13', sdjwt: ['age_equal_or_over', '13'] },
-  { mdoc: 'age_over_14', sdjwt: ['age_equal_or_over', '14'] },
-  { mdoc: 'age_over_16', sdjwt: ['age_equal_or_over', '16'] },
-  { mdoc: 'age_over_18', sdjwt: ['age_equal_or_over', '18'] },
-  { mdoc: 'age_over_21', sdjwt: ['age_equal_or_over', '21'] },
-  { mdoc: 'age_over_65', sdjwt: ['age_equal_or_over', '65'] },
-  { mdoc: 'academic_title', sdjwt: ['title'] },
-  { mdoc: 'raw_eid_birth_date', sdjwt: ['raw_eid_birth_date'] },
-];
-
-/** The canonical keys of a `pid_all` value — the mdoc names, in FULL_PID order. */
-export const FULL_PID_KEYS: readonly string[] = FULL_PID.map((c) => c.mdoc);
-
-// Semantic attribute → canonical mdoc claim keys. Derived attributes (pseudonym_id) have
-// no wallet claim and map to nothing — see WALLET_REQUESTABLE in ./wrp-policy.
-const MDOC_KEYS: Record<SemanticAttr, string[]> = {
-  family_name: ['family_name'],
-  given_name: ['given_name'],
-  age_over_18: ['age_over_18'],
-  pseudonym_id: [],
-  // Only for policies that explicitly permit them (see WRP_POLICIES). Being listed does NOT
-  // make an attribute requestable — it only makes it mappable.
-  birth_date: ['birth_date'],
-  issuing_country: ['issuing_country'],
-  // mdoc carries the address flat in separate fields, SD-JWT as a nested object.
-  address: ['resident_street', 'resident_postal_code', 'resident_city', 'resident_country'],
-  // ISO 3166-1 alpha-2 codes; the PID rulebook allows more than one.
-  nationality: ['nationality'],
-  pid_all: FULL_PID.map((c) => c.mdoc),
-};
-
-// mdoc claim keys the German PID carries in its national namespace (see PID_MDOC_AGE_NAMESPACE);
-// every other key is in the doctype's. The response side needs no counterpart: EUDIPLO merges the
-// claims of all namespaces into one object, so `age_over_18` arrives flat whichever namespace
-// carried it.
-const MDOC_NATIONAL_KEYS: ReadonlySet<string> = new Set([
-  'age_over_12', 'age_over_13', 'age_over_14', 'age_over_16', 'age_over_18', 'age_over_21', 'age_over_65',
-  'birth_name', 'academic_title', 'source_document_type', 'raw_eid_birth_date',
-]);
-const mdocNamespace = (key: string) => (MDOC_NATIONAL_KEYS.has(key) ? PID_MDOC_AGE_NAMESPACE : PID_DOCTYPE);
-
-// Semantic attribute → SD-JWT-VC PID claim path(s) (best-effort; see file header note).
-const SDJWT_PATHS: Record<SemanticAttr, (string | number)[][]> = {
-  family_name: [['family_name']],
-  given_name: [['given_name']],
-  age_over_18: [['age_equal_or_over', '18']], // some issuers use a flat 'age_over_18'
-  pseudonym_id: [],
-  birth_date: [['birthdate']], // SD-JWT VC uses `birthdate`, mdoc `birth_date`
-  issuing_country: [['issuing_country']],
-  address: [['address']],      // whole object: street_address, locality, postal_code, country
-  nationality: [['nationalities']], // SD-JWT VC: plural, an array; mdoc: `nationality`
-  pid_all: FULL_PID.map((c) => c.sdjwt),
-};
 
 /**
  * The INVERSE of MDOC_KEYS/SDJWT_PATHS: how a canonical value is recovered from a RESPONSE
@@ -347,12 +248,10 @@ const pidMdoc: CredentialProfile = {
   format: 'mso_mdoc',
   credentialType: PID_DOCTYPE,
   edition: 'community',
-  // mdoc paths are [namespace, claimKey]; the namespace is the doctype's unless the key is a
-  // national one (MDOC_NATIONAL_KEYS).
-  claimPaths: (attr) => (MDOC_KEYS[attr] ?? []).map((k) => [mdocNamespace(k), k]),
+  claimPaths: (attr) => pidClaimPaths('mso_mdoc', attr),
   // A derived attribute (pseudonym_id → no claim keys) is NOT supported by any wallet
   // profile, so it never enters a DCQL query.
-  supports: (attr) => (MDOC_KEYS[attr] ?? []).length > 0,
+  supports: (attr) => pidClaimPaths('mso_mdoc', attr).length > 0,
 };
 
 const pidSdJwt: CredentialProfile = {
@@ -367,8 +266,8 @@ const pidSdJwt: CredentialProfile = {
   // municipality, a counselling service) would get the weaker identity binding. Security
   // guarantees belong in Community (see src/core/features.ts).
   edition: 'community',
-  claimPaths: (attr) => SDJWT_PATHS[attr] ?? [],
-  supports: (attr) => (SDJWT_PATHS[attr] ?? []).length > 0,
+  claimPaths: (attr) => pidClaimPaths('dc+sd-jwt', attr),
+  supports: (attr) => pidClaimPaths('dc+sd-jwt', attr).length > 0,
 };
 
 const ALL_PROFILES: CredentialProfile[] = [pidMdoc, pidSdJwt];
@@ -401,9 +300,15 @@ export function selectedProfiles(): CredentialProfile[] {
  * claim set already lists.
  *
  * SD-JWT even where the configured profiles name mdoc alone: the mdoc request would fail anyway.
+ *
+ * Under `own-registration` the certificate decides too: only the formats it lists this selection
+ * in, so a registration for one format is enough. Where it lists none of the configured ones, the
+ * format it does list is used — the alternative is a request the wallet refuses.
  */
 export function profilesFor(attrs: readonly SemanticAttr[]): CredentialProfile[] {
-  const chosen = selectedProfiles();
+  const registered = (p: CredentialProfile) => registeredClaims(attrs, p.format) !== null;
+  const selected = selectedProfiles().filter(registered);
+  const chosen = selected.length ? selected : activeProfiles().filter(registered);
   if (!attrs.includes('pid_all')) return chosen;
   const sdJwt = chosen.filter((p) => p.format === 'dc+sd-jwt');
   return sdJwt.length ? sdJwt : activeProfiles().filter((p) => p.format === 'dc+sd-jwt');
@@ -438,9 +343,10 @@ export function buildDcql(profiles: CredentialProfile[], attrs: SemanticAttr[]):
     id: p.id,
     format: p.format,
     meta: metaFor(p),
-    claims: asked
+    // Under `own-registration` in the certificate's order, which need not be ours.
+    claims: (registeredClaims(asked, p.format) ?? asked
       .filter((a) => p.supports(a))
-      .flatMap((a) => p.claimPaths(a))
+      .flatMap((a) => p.claimPaths(a)))
       .map((path) => claimQuery(p.format, path)),
     // Trust anchor for the issuer. Only set when configured — an empty `trusted_authorities`
     // is not the same as an absent one and could, depending on the verifier, be read as

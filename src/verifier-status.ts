@@ -35,6 +35,7 @@ import { X509Certificate } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { decodeJwtPayload, registrationCert } from './registration-cert';
+import { OWN_REGISTRATION } from './wrp-policy';
 import { accessKeyChainId } from './eudiplo';
 import type { RelyingPartyDisclosure } from './relying-party';
 
@@ -75,6 +76,9 @@ export interface VerifierStatus {
   accessCertificates: number;
   registrationCertificate: RegistrationInfo | null;
   attributes: { policy: string; requested: string[]; permitted: string[]; narrowed: boolean };
+  /** What this build can do that whoever sets the instance up has to know BEFORE a switch: a policy
+   *  name the build does not know keeps the server from starting. */
+  supports: string[];
   problems: string[];
 }
 
@@ -174,6 +178,7 @@ export async function collectVerifierStatus(s: StatusSources): Promise<VerifierS
     accessCertificates: 0,
     registrationCertificate: null,
     attributes: s.attributes,
+    supports: [OWN_REGISTRATION],
     problems: [],
   };
   if (s.verifierOff) return status;

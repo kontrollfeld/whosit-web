@@ -33,8 +33,10 @@ EUDIPLO instance, TURN infrastructure you operate) and the dev-only `deploy/mock
 Security properties are documented where they are implemented — the source comments state what
 is guaranteed and what is deliberately not. Worth reading before deploying:
 
-- `src/wrp-policy.ts` — the attribute whitelist and purpose binding, fixed in source and not
-  extendable by environment variable
+- `src/wrp-policy.ts` — the attribute whitelist and purpose binding: fixed in source, or (policy
+  `own-registration`) in a certificate the registrar signed; an environment variable extends neither
+- `src/registered-purpose.ts`, `src/registrar-cas.ts` — how such a certificate is checked, and which
+  registrars are accepted
 - `src/core/startup-checks.ts` — what production refuses to start without
 - `src/audit.ts` — what is recorded and what is deliberately never recorded
 - `src/server.ts`, webhook section — callback authentication and replay protection

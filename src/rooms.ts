@@ -15,6 +15,7 @@ import { randomUUID } from 'crypto';
 import type { WebSocket } from 'ws';
 import type { SemanticAttr } from './credential-profiles';
 import type { Offer } from './eudiplo';
+import { DEFAULT_DISCLOSED, DEFAULT_REQUESTED } from './wrp-policy';
 // The one outbound call this in-memory store makes. It belongs here because this is where a
 // participant loses their verifier session, and a purge that depends on a caller remembering
 // to make it is not a guarantee.
@@ -197,7 +198,7 @@ export function joinRoom(
     // Default: BOTH directions share the family name (host discloses, guest presents) —
     // a verified call is the product's point, so verified-by-default on both sides.
     // The host can still switch either direction to anonymous in the setup.
-    room = { id: roomId, participants: [], mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: ['family_name'], locked: false, starting: false, openRoom: false };
+    room = { id: roomId, participants: [], mode: 'video', requestedAttrs: [...DEFAULT_REQUESTED], disclosedAttrs: [...DEFAULT_DISCLOSED], locked: false, starting: false, openRoom: false };
     rooms.set(roomId, room);
   }
   // A private call stays private: more than two only once the host made it a group call.

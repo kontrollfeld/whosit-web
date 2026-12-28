@@ -130,6 +130,37 @@ function allowedAttrKeys() {
   }
   return ATTRIBUTES.filter((a) => !a.policyOnly).map((a) => a.key);
 }
+// Under a registration of the operator's own (policy `own-registration`) only certain sets may be
+// asked, each as a whole: `registeredSelections`. Null on every other instance. The server reduces
+// anything else to a registered part, so the setup moves between registered sets by itself.
+function registeredSelections() {
+  const s = wrpPolicy && wrpPolicy.registeredSelections;
+  return Array.isArray(s) && s.length ? s : null;
+}
+const isSubset = (a, b) => a.every((k) => b.includes(k));
+function isRegistered(keys) {
+  const sets = registeredSelections();
+  return !sets || !keys.length || sets.some((s) => s.length === keys.length && isSubset(s, keys));
+}
+/** After a tick on `key`: the smallest registered set with it, the current ticks kept if one has
+ *  them all. After taking it away: the largest registered part of what is left, or nothing. */
+function nearestSelection(keys, key, on) {
+  const sets = registeredSelections();
+  if (!sets || isRegistered(keys)) return keys;
+  const bySize = [...sets].sort((a, b) => a.length - b.length);
+  if (on) return bySize.find((s) => isSubset(keys, s)) || bySize.find((s) => s.includes(key)) || [];
+  return bySize.reverse().find((s) => isSubset(s, keys)) || [];
+}
+/** What a side starts with when "share data" is chosen and nothing is ticked. */
+function defaultKeys(side) {
+  const d = registeredSelections() && wrpPolicy.defaultSelection;
+  if (!d) return ['family_name'];
+  const keys = side === 'disclose' ? d.disclose : d.request;
+  return keys && keys.length ? keys : d.request;
+}
+function tick(prefix, keys) {
+  for (const a of ATTRIBUTES) { const cb = document.getElementById(prefix + '-' + a.key); if (cb) cb.checked = keys.includes(a.key); }
+}
 // Attributes the server derives itself instead of asking the wallet for (pseudonym_id).
 function derivedKeys() {
   return (wrpPolicy && Array.isArray(wrpPolicy.derivedAttributes)) ? wrpPolicy.derivedAttributes : ['pseudonym_id'];
@@ -226,7 +257,10 @@ function applyPolicyTexts() {
     if (wrpPolicy.complianceNote) el.textContent = t(wrpPolicy.complianceNote);
   }
   for (const el of document.querySelectorAll('[data-policy-purpose]')) {
-    if (wrpPolicy.purposeText) el.textContent = t(wrpPolicy.purposeText);
+    // A registration of the operator's own states its purpose itself, per language where it has it.
+    const own = wrpPolicy.purposeTexts;
+    if (own && own[i18nLocale]) el.textContent = own[i18nLocale];
+    else if (wrpPolicy.purposeText) el.textContent = t(wrpPolicy.purposeText);
   }
 }
 const $ = (id) => document.getElementById(id);
@@ -719,7 +753,10 @@ function buildChecklist(container, prefix, defaultKeys) {
     const row = document.createElement('label'); row.className = 'attr-row';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = prefix + '-' + a.key;
     if (defaultKeys.includes(a.key)) cb.checked = true;
-    cb.addEventListener('change', onConfigChange);
+    cb.addEventListener('change', () => {
+      tick(prefix, nearestSelection(attrsChecked(prefix), a.key, cb.checked));
+      onConfigChange();
+    });
     const span = document.createElement('span'); span.className = 'attr-label'; span.textContent = t(a.label);
     if (a.note) { const n = document.createElement('span'); n.className = 'attr-note'; n.textContent = ' · ' + t(a.note); span.appendChild(n); }
     const ic = attrIconEl(a.key);
@@ -734,11 +771,19 @@ function buildChecklist(container, prefix, defaultKeys) {
       more.appendChild(row);
     } else container.appendChild(row);
   }
+  // Every single attribute registered on its own → the ticks are independent, nothing to explain.
+  if (allowed.some((k) => !isRegistered([k]))) {
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = t('Registriert sind feste Zusammenstellungen. Deshalb können sich mehrere Angaben zugleich ändern.');
+    container.appendChild(p);
+  }
 }
 // Ticked when the setup opens: the operator's preselection, else the family name.
 function ownDefault(side) {
   const v = operatorUi && operatorUi.vorauswahl;
-  return sanitizeKeys(v && v[side], ['family_name']);
+  // The server's room starts with nothing shown by the host when no registered set suits it.
+  const d = registeredSelections() && wrpPolicy.defaultSelection;
+  return sanitizeKeys(v && v[side], d ? (side === 'teilen' ? d.disclose : d.request) : ['family_name']);
 }
 let setupTouched = false;
 /**
@@ -750,12 +795,20 @@ function rebuildChecklists() {
   discloseListEl.innerHTML = '';
   buildChecklist(requestListEl, 'request', ownDefault('anfragen'));
   buildChecklist(discloseListEl, 'disclose', ownDefault('teilen'));
+  showNothingToDisclose();
   onConfigChange();
+}
+/** No registered set suits the host by default → "nothing" is what the setup says, not an empty list. */
+function showNothingToDisclose() {
+  if (!registeredSelections() || attrsChecked('disclose').length) return;
+  discloseMode = 'anon';
+  discloseSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.disclose === 'anon'));
+  discloseListEl.hidden = true;
 }
 function sanitizeKeys(arr, fallback) {
   const allowed = allowedAttrKeys();
   const list = Array.isArray(arr) ? arr.filter((k) => allowed.includes(k)) : null;
-  return list && list.length ? [...new Set(list)] : fallback;
+  return list && list.length && isRegistered([...new Set(list)]) ? [...new Set(list)] : fallback;
 }
 function buildSetup() {
   if (setupBuilt) return;
@@ -767,11 +820,12 @@ function buildSetup() {
   // Scheduled call: the agreed scope comes from the invitation. Without this, setup would show the
   // local defaults, i.e. something other than what the server actually holds.
   const reqDefault = inviteCfg ? sanitizeKeys(inviteCfg.request, [])
-    : embedCfg ? sanitizeKeys(embedCfg.request, requestMode === 'anon' ? [] : ['family_name']) : ownDefault('anfragen');
+    : embedCfg ? sanitizeKeys(embedCfg.request, requestMode === 'anon' ? [] : defaultKeys('request')) : ownDefault('anfragen');
   const discDefault = inviteCfg ? sanitizeKeys(inviteCfg.disclose, [])
     : embedCfg ? sanitizeKeys(embedCfg.disclose, []) : ownDefault('teilen');
   buildChecklist(requestListEl, 'request', reqDefault);
   buildChecklist(discloseListEl, 'disclose', discDefault);
+  showNothingToDisclose();
   // Delegated: renderPresets() replaces the buttons when the policy or the operator's picks arrive.
   presetsEl.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-preset]');
@@ -883,7 +937,7 @@ function ensureInPersonExchange() {
   requestMode = 'data';
   requestSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.request === 'data'));
   requestExtra.hidden = false;
-  if (attrsChecked('request').length === 0) { const cb = document.getElementById('request-family_name'); if (cb) cb.checked = true; }
+  if (attrsChecked('request').length === 0) tick('request', defaultKeys('request'));
 }
 function setDiscloseMode(m) {
   if (verifierOff && m !== 'anon') return; // locked: see applyVerifierMode
@@ -891,7 +945,7 @@ function setDiscloseMode(m) {
   discloseMode = m;
   discloseSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.disclose === m));
   discloseListEl.hidden = m === 'anon';
-  if (m === 'data' && attrsChecked('disclose').length === 0) { const cb = document.getElementById('disclose-family_name'); if (cb) cb.checked = true; }
+  if (m === 'data' && attrsChecked('disclose').length === 0) tick('disclose', defaultKeys('disclose'));
   onConfigChange();
 }
 function setRequestMode(m) {
@@ -900,7 +954,7 @@ function setRequestMode(m) {
   requestMode = m;
   requestSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.request === m));
   requestExtra.hidden = m === 'anon';
-  if (m === 'data' && attrsChecked('request').length === 0) { const cb = document.getElementById('request-family_name'); if (cb) cb.checked = true; }
+  if (m === 'data' && attrsChecked('request').length === 0) tick('request', defaultKeys('request'));
   onConfigChange();
 }
 function attrsChecked(prefix) { return ATTRIBUTES.map((a) => a.key).filter((k) => { const cb = document.getElementById(prefix + '-' + k); return cb && cb.checked; }); }
@@ -912,7 +966,7 @@ function renderPresets() {
   const allowed = allowedAttrKeys();
   const own = operatorUi && Array.isArray(operatorUi.schnellwahl) ? operatorUi.schnellwahl : [];
   presets = own.map((p, i) => ({ id: 'own-' + i, label: (p.name && (p.name[i18nLocale] || p.name.de)) || '', keys: (p.angaben || []).filter((k) => allowed.includes(k)) }))
-    .filter((p) => p.label && p.keys.length);
+    .filter((p) => p.label && p.keys.length && isRegistered(p.keys));
   presetsEl.querySelectorAll('[data-preset]').forEach((b) => b.remove());
   for (const p of presets) {
     const b = document.createElement('button');
