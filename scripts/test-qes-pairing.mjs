@@ -101,7 +101,10 @@ const opened = (c) => new Promise((r) => (c.ws.readyState === 1 ? r() : c.ws.onc
 
 async function verifiedParticipant(roomId, names, port = APP_PORT) {
   const p = socket((c) => c.send({ type: 'join', roomId, clientId: randomUUID(), wantAuth: true }), port);
-  const auth = await p.wait('auth');
+  const first = await p.wait('auth');
+  // Show both names: only what the call asks for is kept from an answer.
+  p.send({ type: 'set-config', mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'] });
+  const auth = await p.wait('auth', (m) => m.uri !== first.uri);
   const sessionId = String(auth.uri).split('/').pop();
   const presented = { session: sessionId, status: 'completed', credentials: [{ values: [names] }] };
   results.record(sessionId, presented);
@@ -312,6 +315,17 @@ try {
   }
 
   check('no token in the server log', !appLog.join('').includes(created.token));
+
+  console.log('\nA paired phone is not a participant');
+  {
+    const o = await verifiedParticipant(randomUUID(), { given_name: 'Erika', family_name: 'Mustermann' });
+    clients.push(o);
+    const phone = socket(); clients.push(phone); await opened(phone);
+    phone.send({ type: 'pair-join', token: (await pairCreate(o)).token });
+    await phone.wait('pair-joined');
+    phone.send({ type: 'join', roomId: randomUUID(), clientId: randomUUID() });
+    check('it gets no seat on the same connection', /paired phone/.test((await phone.first(['error', 'joined'])).message ?? ''), JSON.stringify(phone.seen.at(-1)));
+  }
 
   console.log('\nThe QR link points at the instance, also without PUBLIC_URL');
   {

@@ -25,7 +25,7 @@ import { readOperatorPages, holdsDataDir, isOperatorFile, resolveOperatorPage, r
   readImprint, renderImprint, resolveOperatorSitePath, resolveOperatorRedirect, resolveOperatorNotFound } from './operator-pages';
 import { readOperatorUi } from './operator-ui';
 import { readPrivacy, renderPrivacy, type PrivacyFacts } from './privacy-notice';
-import { createVerifierOffer, confirmedPresentation, extractNames, ensureVerifierConfig, verifierConfigId, isVerificationSuccess, failureLogSuffix, verifierTenantId, isDefaultVerifierTenant, verifierHost, verifierGet, registeredPidConfigIds } from './eudiplo';
+import { createVerifierOffer, confirmedPresentation, ensureVerifierConfig, verifierConfigId, isVerificationSuccess, failureLogSuffix, verifierTenantId, isDefaultVerifierTenant, verifierHost, verifierGet, registeredPidConfigIds } from './eudiplo';
 import { refreshVerifierStatus, type StatusSources } from './verifier-status';
 
 import { relyingParty, relyingPartyWarning, testInstance } from './relying-party';
@@ -696,7 +696,8 @@ app.get('/wallet-pass', rateLimit(RATE_LIMIT_WALLET_PASS), (req, res) => {
     return;
   }
   const room = String(req.query.room || '');
-  const title = String(req.query.title || 'whosit – EUDI Verified Contact').slice(0, 120);
+  // A fixed title: this pass carries the operator's signature, and nothing vouches for the text here.
+  const title = 'whosit – EUDI Verified Contact';
   const lang = ['de', 'en', 'fr'].includes(String(req.query.lang)) ? String(req.query.lang) : 'de';
   const start = new Date(String(req.query.start || ''));
   const end = new Date(String(req.query.end || ''));
@@ -707,6 +708,8 @@ app.get('/wallet-pass', rateLimit(RATE_LIMIT_WALLET_PASS), (req, res) => {
   // press the button. Otherwise anyone could have passes signed with the operator's certificate,
   // with a title of their choosing, in bulk (audit #11, 2026-11-05).
   if (!ext.roomStore.has?.(room)) { res.status(400).json({ error: 'unknown room' }); return; }
+  // On an instance with a host list the room needs a host who met it: opening one takes no sign-in.
+  if (hostGateActive() && !ext.roomStore.hasAdmittedHost?.(room)) { res.status(403).json({ error: 'host not signed in' }); return; }
   try {
     const roomUrl = `${publicOriginFrom(req)}/?room=${encodeURIComponent(room)}`;
     const pkpass = buildTerminPass({ roomUrl, roomId: room, title, start, end, locale: lang });
@@ -1389,6 +1392,13 @@ async function handleCredentialWebhook(r: CredentialRequest, req: express.Reques
   if (!payload) { dropStaleCallback(req.body, 'in-call credential'); res.status(200).send('OK'); return; }
   // The request ended (declined, expired, a second copy of this callback) while we asked.
   if (isFinished(r)) { res.status(200).send('OK'); return; }
+  // Either side may have left meanwhile; the value goes to nobody then.
+  if (!r.room.participants.includes(r.target) || !r.room.participants.includes(r.requester)) {
+    finishRequest(r, 'expired');
+    credentialAudit(r, 'credential-expired', []);
+    res.status(200).send('OK');
+    return;
+  }
   if (typeof payload.session === 'string' && payload.session) r.verifierSessionId = payload.session;
   const claims = extractCatalogClaims(r.credential, payload);
   // Success needs a positive signal AND every mandatory claim — a partial presentation
@@ -1515,10 +1525,12 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
 
   // Require a POSITIVE proof of a successful presentation (see isVerificationSuccess).
   // normalizeClaims maps any format (mdoc / SD-JWT / …) onto the canonical claim keys.
-  const claims = normalizeClaims(payload);
   const success = isVerificationSuccess(payload);
-  // Attributes this participant was asked to present (for the audit event).
+  // Attributes this participant is asked to present. Nothing else in the answer is kept.
   const attrs = attrsFor(room, participant);
+  const claims: Record<string, any> = Object.fromEntries(
+    Object.entries(normalizeClaims(payload)).filter(([k]) => (attrs as readonly string[]).includes(k)),
+  );
   // The session that was read back. Normally the id noted with the offer; for an offer whose
   // response carried no id it is the one the callback named, and noting it keeps the purge working.
   if (typeof payload.session === 'string' && payload.session) participant.verifierSessionId = payload.session;
@@ -1543,7 +1555,6 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     // the offer under the same session, so the token must stay valid. The in-call credential
     // branch does the same by removing the session entirely in `finishRequest()`.
     participant.webhookToken = randomUUID();
-    const { givenName, familyName } = extractNames(payload);
     participant.verified = true;
     // Channel binding: EUDIPLO fails a presentation whose KB-JWT does not carry the
     // transaction_data hashes, or carries them wrongly (sdjwtvcverifier.service.ts). A success
@@ -1564,8 +1575,8 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     // Under 'pid-full-sandbox' the name arrives inside `pid_all`.
     const given = claims.given_name ?? claims.pid_all?.given_name;
     const family = claims.family_name ?? claims.pid_all?.family_name;
-    participant.givenName = given != null ? String(given) : givenName;
-    participant.familyName = family != null ? String(family) : familyName;
+    participant.givenName = given != null ? String(given) : undefined;
+    participant.familyName = family != null ? String(family) : undefined;
     // Log only which claim KEYS were presented — never PID values (privacy/DSGVO).
     console.log(`[webhook] ${participant.role} verified, claims=[${Object.keys(claims).join(',')}] kanalgebunden=${participant.channelBound ? 'ja' : 'nein'}`);
 
@@ -1798,6 +1809,27 @@ const SIGN_IN_ATTRS: SemanticAttr[] = [...HOST_NAME_ATTRIBUTES];
 function attrsFor(room: Room, p: Participant): SemanticAttr[] {
   if (p.role === 'caller' && hostGateActive() && !p.admitted) return SIGN_IN_ATTRS;
   return p.role === 'callee' ? room.requestedAttrs : room.disclosedAttrs;
+}
+
+/**
+ * Forget what this participant presented and every request still open, because something else is
+ * asked of them now. The callback address changes as well: an answer to the older request is then
+ * unknown here, and its session is deleted at the verifier.
+ */
+function dropPresentation(p: Participant): void {
+  p.verified = false;
+  p.confirmed = false;
+  p.claims = undefined;
+  p.givenName = undefined;
+  p.familyName = undefined;
+  p.channelBound = false;
+  p.pendingBinding = undefined;
+  p.offer = undefined;
+  p.offerSeq = (p.offerSeq ?? 0) + 1; // an offer being created right now is not kept either
+  purgeVerifierSession(p.verifierSessionId, 'reissued');
+  p.verifierSessionId = undefined;
+  p.sessionId = randomUUID();
+  p.webhookToken = randomUUID();
 }
 
 // Tell each participant about the room config + everyone's state. Actual values
@@ -2187,10 +2219,8 @@ wss.on('connection', (ws, request) => {
       if (changed) {
         // Nothing to present = anonymous, OR only derived attributes (pseudonym_id needs
         // no wallet ceremony — see requiresWalletPresentation in ./wrp-policy).
+        dropPresentation(host);
         host.verified = !requiresWalletPresentation(newDisclose);
-        host.claims = undefined;
-        host.offer = undefined;
-        host.confirmed = false;
         if (requiresWalletPresentation(newDisclose)) {
           try {
             if (!(await ensureAuthOffer(host, newDisclose, origin, room.id))) return;
@@ -2271,15 +2301,22 @@ wss.on('connection', (ws, request) => {
     if (msg.type === 'decline') {
       const hit = ext.roomStore.findByWs(ws);
       if (!hit) return;
-      hit.participant.confirmed = false;
+      const { room, participant } = hit;
       recordAudit({
         event: 'consent-declined', status: 'rejected',
-        roomId: hit.room.id, clientId: hit.participant.clientId, role: hit.participant.role,
-        attrs: attrsFor(hit.room, hit.participant),
+        roomId: room.id, clientId: participant.clientId, role: participant.role,
+        attrs: attrsFor(room, participant),
       });
-      for (const peer of ext.roomStore.peersOf(hit.room, hit.participant)) send(peer.ws, { type: 'declined' });
-      callAudio.sync(hit.room);
-      firePlugins((p) => p.onHangup?.({ roomId: hit.room.id, role: hit.participant.role, clientId: hit.participant.clientId, reason: 'decline' }));
+      // Open room: one person does not take part, the others go on. Anyone holding the link gets
+      // a seat there without having shown anything; their refusal must not end the call for all.
+      if (goesOnWithout(room)) { hangUp(room, participant, 'decline'); return; }
+      // Otherwise the refusal ends the exchange for everybody. The agreements given before it are
+      // void: whoever refused could otherwise agree later and receive what the other page has just
+      // said was not shared.
+      for (const p of room.participants) { p.confirmed = false; endRunsOf(p); }
+      for (const peer of ext.roomStore.peersOf(room, participant)) send(peer.ws, { type: 'declined' });
+      callAudio.sync(room);
+      firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'decline', endedAt: Date.now() }));
       return;
     }
 
@@ -2533,22 +2570,7 @@ wss.on('connection', (ws, request) => {
     if (msg.type === 'hangup') {
       const hit = ext.roomStore.findByWs(ws);
       if (!hit) return;
-      const { room, participant } = hit;
-      for (const peer of ext.roomStore.peersOf(room, participant)) {
-        send(peer.ws, { type: 'hangup', from: participant.peerId });
-      }
-      firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'hangup' }));
-      callLeft(room, participant);
-      if (participant.graceTimer) { clearTimeout(participant.graceTimer); participant.graceTimer = undefined; }
-      purgeVerifierSession(participant.verifierSessionId, 'left');
-      endRunsOf(participant);
-      ext.roomStore.remove(room, participant);
-      participantLeft(room, room.participants.length);
-      callAudio.sync(room);
-      // A group call goes on without them: the others need the new state — who is still there,
-      // and that a seat is free again (roomFull), or the host's invitation card stays away. A call
-      // for two simply ends with the hangup above.
-      if (room.openRoom && room.participants.length) broadcastStatus(room);
+      hangUp(hit.room, hit.participant, 'hangup');
     }
   };
   // Never let one message take the process down: an async handler that throws is an unhandled
@@ -2578,7 +2600,6 @@ wss.on('connection', (ws, request) => {
     if (asPhone) {
       endPairing(asPhone);
       send(asPhone.owner.ws, { type: 'pair-closed', reason: 'phone-left' });
-      return;
     }
     const hit = ext.roomStore.findByWs(ws);
     if (!hit) return;
@@ -2627,6 +2648,36 @@ function endSeatAuthority(participant: Participant): void {
   }
 }
 
+/** An open room goes on when one person leaves. Not in person: there the two are one check, and no
+ *  pair is ever linked (maybeFinishInPerson). */
+const goesOnWithout = (room: Room): boolean => isMultiParty() && room.openRoom && room.mode !== 'inperson';
+
+/** A deliberate end: out of the room at once, no grace window (see the `hangup` message). */
+function hangUp(room: Room, participant: Participant, reason: 'hangup' | 'decline'): void {
+  // In an open room only the people they were connected to: for the others nobody has left a call,
+  // and a page without a connection takes the message for the end of its own. That is right when
+  // the host goes and no two of the others are connected: nobody is left to wait for.
+  const peers = ext.roomStore.peersOf(room, participant);
+  const running = peers.some((a) => peers.some((b) => a !== b && isLinked(room, a, b)));
+  const everyone = !goesOnWithout(room) || (participant.role === 'caller' && !running);
+  for (const peer of peers) {
+    if (everyone || isLinked(room, participant, peer)) send(peer.ws, { type: 'hangup', from: participant.peerId });
+  }
+  firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason, endedAt: Date.now() }));
+  callLeft(room, participant);
+  if (participant.graceTimer) { clearTimeout(participant.graceTimer); participant.graceTimer = undefined; }
+  purgeVerifierSession(participant.verifierSessionId, 'left');
+  participant.verifierSessionId = undefined;
+  endSeatAuthority(participant);
+  ext.roomStore.remove(room, participant);
+  participantLeft(room, room.participants.length);
+  callAudio.sync(room);
+  // A group call goes on without them: the others need the new state — who is still there,
+  // and that a seat is free again (roomFull), or the host's invitation card stays away. A call
+  // for two simply ends with the hangup above.
+  if (room.openRoom && room.participants.length) broadcastStatus(room);
+}
+
 /** Take back a seat given a moment ago, before anyone was told it was taken: no `peer-left` and
  *  no hangup for the modules — for the others, nobody came. */
 function refuseSeat(room: Room, participant: Participant): void {
@@ -2653,7 +2704,7 @@ function leaveRoom(room: Room, participant: Participant, closedAt = Date.now()):
   callAudio.sync(room);
   for (const peer of peers) send(peer.ws, { type: 'peer-left', from: participant.peerId });
   if (peers.length) broadcastStatus(room);
-  firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'left' }));
+  firePlugins((p) => p.onHangup?.({ roomId: room.id, role: participant.role, clientId: participant.clientId, reason: 'left', endedAt: closedAt }));
 }
 
 async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantAuth = false, origin = PUBLIC_URL, dtlsFingerprint?: unknown, inviteTok?: unknown, arrival?: 'creator' | 'invited', modes?: unknown, protocol?: unknown, hostSession?: unknown, canSendAudio = false): Promise<void> {
@@ -2673,6 +2724,11 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
   // 2026-11-11 — it was taken as any string up to the frame limit, line breaks included).
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(clientId)) {
     send(ws, { type: 'error', message: 'invalid clientId' });
+    return;
+  }
+  // A paired phone is not a participant (see `pair-join`, which refuses the other order).
+  if (pairingOfPhone(ws)) {
+    send(ws, { type: 'error', message: 'this connection is a paired phone' });
     return;
   }
   // One socket, one seat. A socket that joins another room gives up the seat it held; otherwise
@@ -2861,6 +2917,8 @@ async function handleJoin(ws: WebSocket, roomId: string, clientId: string, wantA
     // against the list as it stands now. A token that does not admit is simply ignored — the
     // page then shows the sign-in, as without one.
     if (hostGateActive() && !participant.admitted && hostSessionAdmits(hostSession)) {
+      // A sign-in request made for this seat before asks for both names; the call may show less.
+      dropPresentation(participant);
       participant.admitted = true;
       console.log(`[host-gate] host admitted by the tab's sign-in room=${auditHash('room', roomId)}`);
     }

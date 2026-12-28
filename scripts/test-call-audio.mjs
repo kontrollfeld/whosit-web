@@ -430,9 +430,11 @@ try {
   const sly = participant(n.roomId);
   await sly.wait('status'); sly.send({ type: 'confirm' });
   await n.host.state(is(NOTES, 'paused'));
-  sly.send({ type: 'decline' }); await sleep(100);
   n.host.speak(2); await sleep(150);
-  check('declining the call while connected does not lift it', !(await runs()).at(-1).bytes.s1 && n.host.last('audio-state').runs[0].state === 'paused', JSON.stringify((await runs()).at(-1).bytes));
+  check('connected without agreeing: nothing is heard', !(await runs()).at(-1).bytes.s1, JSON.stringify((await runs()).at(-1).bytes));
+  sly.send({ type: 'decline' });
+  await n.host.state(is(NOTES, 'running'));
+  check('declining the call is leaving it: the others drop the connection, then it goes on', n.host.last('hangup')?.from !== undefined && !n.host.last('declined') && n.host.last('status').peers.length === 1, JSON.stringify(n.host.last('status')?.peers.length));
 
   console.log('\nA page that was away');
   const b = await call();

@@ -207,7 +207,10 @@ try {
   console.log('\nOnly a participant verified in this call gets a certificate');
   const guest = participant(randomUUID());
   clients.push(guest);
-  const auth = await guest.wait('auth');
+  const first = await guest.wait('auth');
+  // Show both names: only what the call asks for is kept from an answer.
+  guest.send({ type: 'set-config', mode: 'video', requestedAttrs: ['family_name'], disclosedAttrs: ['given_name', 'family_name'] });
+  const auth = await guest.wait('auth', (m) => m.uri !== first.uri);
   const se = await fakeSecureElement();
   const early = await createProvider(entry, { native: se, requestCertificate: guest.requestCertificate, loadPki, buildDetachedCmsWith: providers.buildDetachedCmsWith, getIdentity: () => ({}) });
   let refused = '';

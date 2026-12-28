@@ -2010,7 +2010,7 @@ function handle(msg) {
       if (walletModalCtx === 'auth') setWalletModalState('error');
       break;
     case 'auth-progress': if (walletModalCtx === 'auth' && msg.state === 'fetched') setWalletModalState('loading'); break;
-    case 'status': renderStatus(msg); break;
+    case 'status': if (!ended || inPersonDone) renderStatus(msg); break; // over is over, whatever the others do
     case 'ready': startCall(msg); break;
     case 'declined': onDeclined(); break;
     case 'offer': onRemoteOffer(msg.from, msg.data); break;

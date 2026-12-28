@@ -87,6 +87,9 @@ export interface RoomStore {
   /** Whether a room with this id is open right now. OPTIONAL like activeCount; without it the
    *  callers that need it (the ad-hoc wallet pass) refuse rather than assume. */
   has?(roomId: string): boolean;
+  /** Whether that room has a host who met the host list (`admitted`). OPTIONAL like `has`; without
+   *  it an instance with a host list signs no pass for an ad-hoc room. */
+  hasAdmittedHost?(roomId: string): boolean;
 }
 
 /**
@@ -134,7 +137,11 @@ export interface VerificationSink {
 
 export interface JoinContext { roomId: string; role: Role; clientId: string; resumed: boolean; }
 export interface ReadyContext { roomId: string; mode: Mode; }
-export interface HangupContext { roomId: string; role: Role; clientId: string; reason: 'hangup' | 'decline' | 'left'; }
+export interface HangupContext { roomId: string; role: Role; clientId: string; reason: 'hangup' | 'decline' | 'left';
+  /** When it ended for this person, in ms since 1970. For `left` that is when their connection
+   *  closed, up to a grace window earlier than now. Optional: older cores do not send it. */
+  endedAt?: number;
+}
 
 /**
  * Optional hooks into the signaling lifecycle. Every method is optional and best-effort:

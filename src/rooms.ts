@@ -242,6 +242,10 @@ export function joinRoom(
       if (holder.graceTimer) { clearTimeout(holder.graceTimer); holder.graceTimer = undefined; }
       holder.clientId = clientId;
       holder.ws = ws;
+      // What others showed the predecessor during the call was for them alone.
+      for (const p of room.participants) {
+        p.presentedCredentials = p.presentedCredentials?.filter((c) => c.forPeerId !== holder.peerId);
+      }
       resetIdentity(holder);
       withdrawConsents(room, { newPerson: true });
       return { room, participant: holder, resumed: false, reclaimed: true, replaced };
@@ -353,6 +357,9 @@ export function findByWs(ws: WebSocket): { room: Room; participant: Participant 
  */
 export function hasRoom(roomId: string): boolean {
   return rooms.has(roomId);
+}
+export function hasAdmittedHost(roomId: string): boolean {
+  return rooms.get(roomId)?.participants.some((p) => p.role === 'caller' && p.admitted === true) === true;
 }
 export function activeRoomCount(): number {
   return rooms.size;
