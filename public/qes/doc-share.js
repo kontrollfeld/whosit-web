@@ -18,8 +18,8 @@
  * the other side (as a normal chunked transfer with docId "<cid>:<step>", auto-
  * accepted — consent was given at ceremony start), that side verifies the hash AND
  * the prefix invariant (an incremental update never rewrites earlier bytes, so
- * signature 1 stays byte-identical), then adds its own signature and sends the final
- * document back. Each participant signs with their OWN SignatureProvider
+ * signature 1 stays byte-identical), shows it, asks once more and then adds its own signature
+ * and sends the final document back. Each participant signs with their OWN SignatureProvider
  * (providers.js; Community = mock/demo, explicitly not legally binding). PAdES
  * mechanics live in pades.js. Per-step timeouts and q:cer-abort keep both sides
  * consistent; the state machine is N-ready but v1 fixes the order to [starter, peer].
@@ -119,11 +119,12 @@ export function createDocShare(ctx) {
   let pdfjs = null;       // lazy pdf.js module
   let pdfDoc = null;      // rendered document
   let pageNo = 1;
-  let rendering = false;
+  let rendering = null;   // the running render (a promise), or null
+  let shownDoc = null;    // the document whose page is on the canvas
   let providers = null;   // SignatureProviders from ./providers.js (lazy, once per session)
   let viewerBytes = null; // the bytes currently rendered — input for the validation view
   // Signing ceremony: sequential incremental signatures, starter first.
-  // { cid, starter, state: proposed|confirm|signing|peer-signing|done, step,
+  // { cid, starter, state: proposed|confirm|signing|peer-signing|checking|review|done, step,
   //   versions:[Uint8Array…], expected:{step,sha256,subject}, timer }
   let cer = null;
 
@@ -573,6 +574,7 @@ export function createDocShare(ctx) {
     box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
   function acceptCeremony() {
+    if (cer && cer.state === 'review') { cerConfirm.hidden = true; logEvent('version-accepted'); mySignStep(2); return; }
     if (!cer || cer.state !== 'confirm') return;
     cerConfirm.hidden = true;
     cer.state = 'peer-signing';
@@ -643,7 +645,9 @@ export function createDocShare(ctx) {
     if (cer.starter && step === 1) {
       cer.state = 'peer-signing';
       setStatus('{name} signiert gerade … (Schritt 2 von 2)', { name: peerName() });
-      armTimer(STEP_TTL, 'timeout');
+      // Long: the other side checks, reads and then signs, and says so itself when it gives up.
+      // This limit is for a page that says nothing any more.
+      armTimer(3 * STEP_TTL + 15_000, 'timeout');
     } else {
       finishCeremony(); // my step 2 arrived — ceremony complete on both sides
     }
@@ -653,36 +657,54 @@ export function createDocShare(ctx) {
   async function onVersionReceived(step, bytes) {
     if (!cer) return;
     if (cer.state !== 'peer-signing') { abortCeremony('unexpected-version'); return; }
+    const mine = cer;
     const exp = cer.expected;
-    if (!exp || exp.step !== step || exp.sha256 !== inc.sha256) { abortCeremony('unexpected-version'); return; }
-    // Incremental-update invariant: everything already signed must remain byte-
-    // identical. Signature 1 may legitimately rewrite the ORIGINAL (placeholder
-    // fallback normalizes exotic PDFs), so the check starts at version 2.
-    const prev = cer.versions.length ? cer.versions[cer.versions.length - 1] : null;
-    if (prev) {
-      const pades = await import(new URL('./pades.js', import.meta.url).href);
-      if (!pades.isPrefixOf(prev, bytes)) {
-        note(tr('Warnung: Die empfangene Version verändert bereits signierte Bytes — Zeremonie abgebrochen.'));
-        abortCeremony('prefix-violation');
-        return;
-      }
+    // The version due on this side, never the number the peer chose: 1 for the joiner, 2 for the
+    // starter.
+    if (step !== (cer.starter ? 2 : 1) || !exp || exp.step !== step || exp.sha256 !== inc.sha256) { abortCeremony('unexpected-version'); return; }
+    // From here on no further version is taken (see onOffer). Before the first await: one that
+    // arrived while this one is checked and displayed would be signed in its place.
+    cer.state = 'checking';
+    cer.expected = null;
+    armTimer(STEP_TTL, 'timeout');
+    // Incremental-update invariant: a version extends the one before it, and version 1 extends the
+    // document both sides agreed to sign. (A PDF the first signature would have to rewrite never
+    // gets here: the starter's own check in mySignStep refuses it.)
+    const prev = currentBytes();
+    const pades = await import(new URL('./pades.js', import.meta.url).href);
+    const { extractSignatureRanges } = await import(new URL('./identity.js', import.meta.url).href);
+    if (cer !== mine) return;
+    if (!pades.isPrefixOf(prev, bytes)) {
+      note(tr('Warnung: Die empfangene Version verändert bereits signierte Bytes — Zeremonie abgebrochen.'));
+      abortCeremony('prefix-violation');
+      return;
+    }
+    // Exactly one signature more than before, and it covers the whole file.
+    const found = extractSignatureRanges(bytes);
+    const [from, , gapEnd, rest] = found.length ? found[found.length - 1].ranges : [];
+    if (found.length !== extractSignatureRanges(prev).length + 1 || from !== 0 || gapEnd + rest !== bytes.byteLength) {
+      abortCeremony('signature-missing');
+      return;
     }
     cer.versions.push(bytes);
-    cer.expected = null;
     // Identity binding: the signer's certificate is read out of the RECEIVED
     // DOCUMENT (not out of any message) and matched against the PID this person
     // presented in the call. The row subject shows what the certificate says.
     const peer = ctx.getPeer();
     const binding = await bindingFor(bytes, peer ? ctx.getPeerIdentity(peer.peerId) : {});
+    if (cer !== mine) return;
     const row = addSignatureRow(peerName(), binding.certName || exp.subject);
     setRowBinding(row, binding);
     if (peer) ctx.onBinding(peer.peerId, binding);
     logEvent('signed', { by: 'peer', step, subject: binding.certName || exp.subject, sha256: inc.sha256, qualified: !!exp.qualified, cmsVerified: binding.verified, binding: binding.status });
     note(tr('{name} hat signiert als „{subject}" — Demo, nicht rechtsgültig.', { name: peerName(), subject: binding.certName || exp.subject }));
     if (binding.status === 'match') note(tr('Identitätsbindung ✓ — die Signatur stimmt mit dem verifizierten Gesprächspartner überein.'));
-    await openViewer(bytes);
+    const shown = await openViewer(bytes);
+    if (cer !== mine) return;
+    // Nobody signs what they could not see.
+    if (!shown && !cer.starter) { abortCeremony('not-displayed'); return; }
 
-    const proceed = () => (!cer ? undefined : (!cer.starter && step === 1) ? mySignStep(2) : finishCeremony());
+    const proceed = () => (cer !== mine ? undefined : cer.starter ? finishCeremony() : askForVersion());
     if (binding.status === 'mismatch' || binding.status === 'invalid') {
       // Warn with both names and let the USER decide — continue or abort. The
       // decision lands in the ceremony protocol either way.
@@ -690,6 +712,20 @@ export function createDocShare(ctx) {
       return;
     }
     await proceed();
+  }
+
+  /**
+   * The second signer decides about the version on their screen, not only about the document agreed
+   * to at the start: an incremental update may put new content on a page without touching an
+   * earlier byte, so the prefix check alone does not say that both look the same.
+   */
+  function askForVersion() {
+    cer.state = 'review';
+    armTimer(STEP_TTL, 'timeout');
+    cerConfirmText.textContent = tr('{name} hat signiert. Sieh dir das Dokument noch einmal an: Du signierst genau die Fassung, die jetzt angezeigt wird.', { name: peerName() });
+    cerConfirm.hidden = false;
+    setStatus('');
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   /** ⚠ interstitial: certificate ≠ PID (or unverifiable CMS). User decides. */
@@ -771,19 +807,26 @@ export function createDocShare(ctx) {
     }
     return pdfjs;
   }
+  /** Show `bytes`. True only when a page of exactly this document is on the screen. */
   async function openViewer(bytes) {
     try {
       const lib = await loadPdfjs();
       // pdf.js transfers the buffer to its worker (detaches it) — hand over a copy.
-      pdfDoc = await lib.getDocument({ data: bytes.slice() }).promise;
+      const doc = await lib.getDocument({ data: bytes.slice() }).promise;
+      pdfDoc = doc;
       pageNo = 1;
       viewerBox.hidden = false;
       viewerBytes = bytes;
+      // A page of the document before may still be drawing; renderPage() would then return at once.
+      while (rendering) await rendering.catch(() => {});
+      if (pdfDoc !== doc) return false;
       await renderPage();
       updateValidateUi();
+      return shownDoc === doc && pdfDoc === doc;
     } catch (e) {
       console.warn('pdf render failed:', e && e.message);
       setStatus('PDF konnte nicht angezeigt werden.');
+      return false;
     }
   }
 
@@ -870,12 +913,14 @@ export function createDocShare(ctx) {
     }
   }
   validateBtn.addEventListener('click', runValidation);
-  async function renderPage() {
-    if (!pdfDoc || rendering) return; // a finishing render re-runs if pageNo moved on
-    rendering = true;
-    const target = pageNo;
+  function renderPage() {
+    if (!pdfDoc || rendering) return undefined; // a finishing render re-runs if pageNo moved on
+    rendering = drawPage(pdfDoc, pageNo);
+    return rendering;
+  }
+  async function drawPage(doc, target) {
     try {
-      const page = await pdfDoc.getPage(target);
+      const page = await doc.getPage(target);
       const wrap = canvas.parentElement;
       const cssWidth = Math.max(280, wrap.clientWidth - 2);
       const base = page.getViewport({ scale: 1 });
@@ -888,11 +933,12 @@ export function createDocShare(ctx) {
       canvas.style.width = cssWidth + 'px';
       canvas.style.height = Math.round(viewport.height / dpr) + 'px';
       await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-      pageInfo.textContent = tr('Seite {n} von {m}', { n: target, m: pdfDoc.numPages });
+      shownDoc = doc;
+      pageInfo.textContent = tr('Seite {n} von {m}', { n: target, m: doc.numPages });
       prevBtn.disabled = target <= 1;
-      nextBtn.disabled = target >= pdfDoc.numPages;
+      nextBtn.disabled = target >= doc.numPages;
     } finally {
-      rendering = false;
+      rendering = null;
       if (pdfDoc && pageNo !== target) renderPage(); // page flipped while rendering
     }
   }
@@ -922,7 +968,7 @@ export function createDocShare(ctx) {
     if (cer) { clearTimer(); cer = null; }
     if (dlLink.dataset.url) { try { URL.revokeObjectURL(dlLink.dataset.url); } catch {} delete dlLink.dataset.url; }
     if (protocolLink.dataset.url) { try { URL.revokeObjectURL(protocolLink.dataset.url); } catch {} delete protocolLink.dataset.url; }
-    if (pdfDoc) { try { pdfDoc.destroy(); } catch {} pdfDoc = null; }
+    if (pdfDoc) { try { pdfDoc.destroy(); } catch {} pdfDoc = null; shownDoc = null; }
     out = null; inc = null; baseDoc = null;
     reset();
   }
