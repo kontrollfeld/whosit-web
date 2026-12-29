@@ -1,0 +1,10 @@
+{
+  "$schema": "https://eudiplo.dev/schemas/v6/TenantConfigFile.schema.json",
+  "metadata": {
+    "generation": 1
+  },
+  "spec": {
+    "name": "whosit ERICA test tenant",
+    "description": "Local conformance tests against ERICA. Test data only, never use in production."
+  }
+}

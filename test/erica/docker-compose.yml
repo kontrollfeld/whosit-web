@@ -38,11 +38,16 @@ services:
 
   # The import is baked in rather than mounted: in CI (Docker-in-Docker) the daemon cannot see
   # the job's checkout, so a bind mount would arrive empty.
+  # The next major takes another image and an import in its own format, see README.md:
+  # `npm run test:erica:next`.
   eudiplo:
     build:
-      context: ./eudiplo
+      context: ${ERICA_EUDIPLO_IMPORT:-./eudiplo}
+      args:
+        EUDIPLO_IMAGE: ${ERICA_EUDIPLO_IMAGE:-ghcr.io/eudiplo/eudiplo:10.1.0}
       dockerfile_inline: |
-        FROM ghcr.io/eudiplo/eudiplo:10.1.0
+        ARG EUDIPLO_IMAGE
+        FROM $${EUDIPLO_IMAGE}
         COPY . /config
     image: whosit-erica/eudiplo
     environment:

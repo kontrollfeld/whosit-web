@@ -263,7 +263,7 @@ try {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ session: late, status: 'completed' }),
     });
-    check('unknown session answered 404', r.status === 404, String(r.status));
+    check('unknown session answered 200', r.status === 200, String(r.status));
     check('its verifier session is deleted', await waitForDelete(late),
       'the late result would stay at the verifier until its TTL');
     const before = deleted.length;

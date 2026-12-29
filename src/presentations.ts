@@ -167,7 +167,8 @@ export async function handlePresentationWebhook(req: Request, res: Response, dep
     res.status(401).send('unauthorized');
     return true;
   }
-  if (p.state !== 'pending') { res.status(409).send('already answered'); return true; }
+  // 200: a verifier that repeats what is not answered with a 2xx would go on asking.
+  if (p.state !== 'pending') { res.status(200).send('already answered'); return true; }
   // The body is only the trigger; the result is read back from the verifier (see
   // confirmedPresentation in ./eudiplo for why a token-carrying callback is not enough).
   const payload = await confirmedPresentation(req.body, p.verifierSessionId);
@@ -177,7 +178,7 @@ export async function handlePresentationWebhook(req: Request, res: Response, dep
     return true;
   }
   // A second copy of this callback was answered while we asked (the token rotates below).
-  if (p.state !== 'pending' || p.webhookToken !== token) { res.status(409).send('already answered'); return true; }
+  if (p.state !== 'pending' || p.webhookToken !== token) { res.status(200).send('already answered'); return true; }
   if (typeof payload.session === 'string' && payload.session) p.verifierSessionId = payload.session;
   // Only what was asked for: normalizeClaims copies the policy's allowlist, this narrows it to the
   // presentation's own attributes.

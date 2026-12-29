@@ -125,10 +125,10 @@ let cachedTenantSecret: string | null = null;
 const VERIFIER_TIMEOUT_MS = 10_000;
 const verifierTimeout = (): AbortSignal => AbortSignal.timeout(VERIFIER_TIMEOUT_MS);
 
-async function postJson(path: string, body: unknown, token?: string): Promise<any> {
+async function sendJson(method: 'POST' | 'PATCH', path: string, body: unknown, token?: string): Promise<any> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers, body: JSON.stringify(body ?? {}), signal: verifierTimeout() });
+  const res = await fetch(`${BASE}${path}`, { method, headers, body: JSON.stringify(body ?? {}), signal: verifierTimeout() });
   const text = await res.text();
   let json: any;
   try { json = JSON.parse(text); } catch { json = text; }
@@ -139,6 +139,22 @@ async function postJson(path: string, body: unknown, token?: string): Promise<an
     throw err;
   }
   return json;
+}
+const postJson = (path: string, body: unknown, token?: string): Promise<any> => sendJson('POST', path, body, token);
+
+/**
+ * Create the config, or update the one that is there. Up to EUDIPLO 10 the POST does both; since 11
+ * it answers 409 for a known id, and the update is a PATCH. A PATCH keeps the fields it is not sent,
+ * as the POST did, so the certificate handling in ensureVerifierConfig holds for both.
+ */
+async function writeVerifierConfig(body: { id: string }, token: string): Promise<void> {
+  try {
+    await postJson('/api/verifier/config', body, token);
+  } catch (e: any) {
+    if (e?.status !== 409 || writerActive(e)) throw e;
+    const { id, ...fields } = body;
+    await sendJson('PATCH', `/api/verifier/config/${encodeURIComponent(id)}`, fields, token);
+  }
 }
 
 /**
@@ -472,7 +488,7 @@ export async function ensureVerifierConfig(logicalId: string, dcql: DcqlQuery, k
         ...(regCert !== undefined ? { registration_cert: regCert } : {}),
         ...(access ? { accessKeyChainId: access } : {}),
       };
-      await postJson('/api/verifier/config', body, token);
+      await writeVerifierConfig(body, token);
       registeredConfigs.add(id);
       if (kind === 'pid') {
         registeredPidConfigs.push(id);
@@ -490,7 +506,7 @@ export async function ensureVerifierConfig(logicalId: string, dcql: DcqlQuery, k
       if (writerActive(e)) {
         throw new Error(`EUDIPLO: verifier config ${id} was not saved, another configuration change of the tenant is still running or was interrupted (operation ${e.body.operationId ?? 'unknown'}) — an interrupted one has to be released in EUDIPLO`);
       }
-      // POST is an upsert since EUDIPLO 7, so any other 409 no longer means "exists already": it means
+      // Any other 409 to the update as well does not mean "exists already" (see writeVerifierConfig): it means
       // the config is file-managed (config import) and refuses API writes. Caching that as
       // success would leave a stale config in place without a word.
       if (e.status === 409) {

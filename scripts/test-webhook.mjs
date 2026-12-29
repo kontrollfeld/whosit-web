@@ -201,7 +201,7 @@ try {
   console.log('\nUnknown session');
   {
     const bogus = `http://127.0.0.1:${APP_PORT}/webhook/${randomUUID()}?t=${randomUUID()}`;
-    check('unknown sessionId -> 404', (await callback(bogus)) === 404);
+    check('unknown sessionId -> 200, so that the verifier does not repeat it', (await callback(bogus)) === 200);
   }
 
   // ---------------------------------------------------------------------------

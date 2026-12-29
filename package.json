@@ -40,6 +40,7 @@
     "test:module-invites": "node scripts/test-module-invites.mjs",
     "test:ratelimit": "node scripts/test-rate-limit.mjs",
     "test:erica": "docker compose -f test/erica/docker-compose.yml run --build --rm runner",
+    "test:erica:next": "ERICA_EUDIPLO_IMAGE=ghcr.io/eudiplo/eudiplo:11.3.0 ERICA_EUDIPLO_IMPORT=./eudiplo-11 npm run test:erica",
     "test:erica:live": "docker compose -f test/erica/docker-compose.yml --profile live run --build --rm runner-live",
     "test:erica:down": "docker compose -f test/erica/docker-compose.yml --profile live down --remove-orphans",
     "test:netcheck": "node scripts/test-netcheck.mjs",

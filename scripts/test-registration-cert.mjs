@@ -86,7 +86,7 @@ console.log('3. helper output covers what is sent');
     const bodies = [];
     // What EUDIPLO holds per config id (registration_cert), e.g. a certificate from the EUDI Hub.
     const stored = JSON.parse(process.env.STORED || '{}');
-    let busy = Number(process.env.BUSY || 0);
+    let busy = Number(process.env.BUSY || 0), busyPatch = Number(process.env.BUSY_PATCH || 0);
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith('/api/oauth2/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
       if (String(url).endsWith('/api/verifier/config') && busy-- > 0) {
@@ -94,8 +94,17 @@ console.log('3. helper output covers what is sent');
         if (process.env.ARRIVES) stored.pid1 = JSON.parse(process.env.ARRIVES);
         return new Response(JSON.stringify({ code: 'CONFIG_WRITER_ACTIVE', operationId: 'op-1' }), { status: 409 });
       }
+      // EUDIPLO 11: a config that exists is not saved again by a POST.
+      if (String(url).endsWith('/api/verifier/config') && process.env.EXISTS) return new Response('{}', { status: 409 });
       if (String(url).endsWith('/api/verifier/config')) { bodies.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); }
       const prefix = 'http://verifier.test/api/verifier/config/';
+      if (init?.method === 'PATCH') {
+        if (busyPatch-- > 0) return new Response(JSON.stringify({ code: 'CONFIG_WRITER_ACTIVE', operationId: 'op-2' }), { status: 409 });
+        if (process.env.FILE_MANAGED) return new Response('{}', { status: 409 });
+        const fields = JSON.parse(init.body);
+        bodies.push({ ...fields, id: decodeURIComponent(String(url).slice(prefix.length)), patched: true, idInBody: 'id' in fields });
+        return new Response('{}', { status: 200 });
+      }
       if (String(url).startsWith(prefix) && (!init?.method || init.method === 'GET')) {
         if (process.env.READ_FAILS) return new Response('{}', { status: 500 });
         const id = decodeURIComponent(String(url).slice(prefix.length));
@@ -106,7 +115,7 @@ console.log('3. helper output covers what is sent');
     const res = {};
     try { await ensureVerifierConfig('pid1', buildDcql(selectedProfiles(), ['given_name', 'family_name']), 'pid'); res.pid = 'ok'; } catch (e) { res.pid = 'threw:' + e.message; }
     try { await ensureVerifierConfig('cat1', { credentials: [{ id: 'w', format: 'dc+sd-jwt', meta: { vct_values: ['x'] }, claims: [{ path: ['a'] }] }] }, 'catalog'); res.cat = 'ok'; } catch (e) { res.cat = 'threw:' + e.message; }
-    res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId }));
+    res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId, patched: b.patched, idInBody: b.idInBody, query: !!b.dcql_query }));
     console.log(JSON.stringify(res));
     })();`;
   const egressEnv = { EUDIPLO_BASE_URL: 'http://verifier.test', EUDIPLO_CLIENT_ID: 'tenant', EUDIPLO_CLIENT_SECRET: 's' };
@@ -158,8 +167,21 @@ console.log('3. helper output covers what is sent');
   check('…but not for ever', /threw:.*500/.test(broken.pid), broken.raw);
   const stuck = saved({ BUSY: '1000' });
   check('a lock that stays: gives up and names the operation, not "file-managed"', /threw:.*interrupted \(operation op-1\)/.test(stuck.pid) && !/file-managed/.test(stuck.pid), stuck.raw);
-  const managed = saved({ BUSY: '1', BUSY_STATUS: '409' });
-  check('any other 409 is still said to be file-managed, at once', /threw:.*file-managed/.test(managed.pid), managed.raw);
+  const other = saved({ BUSY: '1', BUSY_STATUS: '409', FILE_MANAGED: '1' });
+  check('any other 409 is still said to be file-managed, at once', /threw:.*file-managed/.test(other.pid), other.raw);
+  console.log('4a2. a config that exists (EUDIPLO 11 answers the POST with 409)');
+  const exists = tsx(code, { ...egressEnv, EXISTS: '1', STORED: JSON.stringify({ pid1: { jwt: hub } }) });
+  let ex = {};
+  try { ex = JSON.parse(exists.out.split('\n').pop()); } catch {}
+  const ep = ex.bodies?.find((b) => b.id === 'pid1');
+  check('it is updated instead, query and certificate included', ex.pid === 'ok' && ex.cat === 'ok' && ep?.patched && ep?.query && ep?.jwt === hub, exists.out || exists.err);
+  check('…and the update carries no id of its own', ep?.idInBody === false, exists.out);
+  const busyUpdate = saved({ EXISTS: '1', BUSY_PATCH: '2' });
+  check('the update waits for another change as well', busyUpdate.pid === 'ok' && busyUpdate.bodies?.length === 2 && busyUpdate.bodies.every((b) => b.patched), busyUpdate.raw);
+  const managed = tsx(code, { ...egressEnv, EXISTS: '1', FILE_MANAGED: '1' });
+  let fm = {};
+  try { fm = JSON.parse(managed.out.split('\n').pop()); } catch {}
+  check('refused there too: said to be file-managed, not taken for saved', /threw:.*file-managed/.test(fm.pid), managed.out || managed.err);
 
   console.log('4b. access certificate per instance');
   const own = tsx(code, { ...egressEnv, EUDIPLO_ACCESS_KEY_CHAIN_ID: 'hub-sandbox' });
@@ -174,7 +196,7 @@ console.log('3. helper output covers what is sent');
   check('an invalid key chain id is refused', String(x.pid).startsWith('threw:'), bad.out || bad.err);
 
   // statusCheckMode: omitted by default, sent on every config when set, dropped when invalid.
-  const modeCode = code.replace("res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId }));",
+  const modeCode = code.replace("res.bodies = bodies.map((b) => ({ id: b.id, cert: !!b.registration_cert?.jwt, jwt: b.registration_cert?.jwt, spec: b.registration_cert, access: b.accessKeyChainId, patched: b.patched, idInBody: b.idInBody, query: !!b.dcql_query }));",
     "res.modes = bodies.map((b) => b.statusCheckMode ?? null);");
   const modes = (env) => { const r = tsx(modeCode, { ...egressEnv, ...env }); try { return JSON.parse(r.out.split('\n').pop()).modes; } catch { return r.out || r.err; } };
   check('statusCheckMode is omitted by default', JSON.stringify(modes({})) === '[null,null]', JSON.stringify(modes({})));

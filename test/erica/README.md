@@ -12,7 +12,8 @@ EUDIPLO; that is also why ERICA is not deployed anywhere.
 
 ```bash
 npm run test:erica        # local stack, all scenarios; exit code = failed hard checks
-npm run test:erica:down   # remove the containers
+npm run test:erica:next   # the same against the next EUDIPLO major (11.3.0)
+npm run test:erica:down   # remove the containers; do so before changing the version
 
 # Request check against a live instance (validation only, nothing is presented):
 EUDIPLO_LIVE_URL=https://verifier.example \
@@ -99,6 +100,10 @@ validation first.
   trust list file needs schema v2, with `contactUri` and `website` on each entry; without them the
   whole tenant import fails (`TRUST_LIST_CONTACT_URI_MISSING`). Client and key chain files in
   schema v1 are still accepted.
+- EUDIPLO 11.3.0 (2026-12-29, `test:erica:next`): every hard check passes as with 10.1.0, also after
+  a restart of the app, when each config already exists. It needs an import of its own
+  (`eudiplo-11/`): `info.json` as a document, the trust list in schema v3 with `scheme`, and the
+  client secret written out, since a secret field takes no default any more.
 - ERICA 0.1.0 (2026-12-04): every hard check passes. `INVALID_SIGNATURE` (which crashed inside
   ERICA before) and `mdoc · EXPIRED` (which ERICA ignored before) now run and are refused, and
   `WRONG_CREDENTIAL_TYPE` is new.
@@ -112,6 +117,6 @@ validation first.
 1. Change the image tag and its digest in `docker-compose.yml`
    (`docker manifest inspect -v registry.opencode.de/bmi/eudi-wallet/erica:<version>`).
 2. If the signer certificates changed (`src/security/issuer/*-signer-certificate.pem` in ERICA),
-   update `eudiplo/whosit/trust-lists/erica.json`.
+   update `whosit/trust-lists/erica.json` in `eudiplo/` and `eudiplo-11/`.
 3. Run `npm run test:erica`. Recheck each item under "Known gaps" above; an item that ERICA has
    fixed should become a hard check.

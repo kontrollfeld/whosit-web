@@ -1513,7 +1513,9 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     // nothing — but it must not turn this endpoint into a way to make us call the verifier.
     const late = String((req.body || {}).session || '');
     if (UUID_RE.test(late) && lateWebhookBudget()) purgeVerifierSession(late, 'left');
-    res.status(404).send('unknown session');
+    // 200, not 404: nothing is wrong, and nobody will come back for it. EUDIPLO 11 repeats a
+    // callback until it gets a 2xx, for up to three days by default.
+    res.status(200).send('OK');
     return;
   }
   const { room, participant } = hit;

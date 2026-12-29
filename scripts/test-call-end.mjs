@@ -171,7 +171,8 @@ try {
     if (!late) { await answer(older, HANNA); await host.wait('status', (m) => m.self.verified); }
     host.send({ type: 'set-config', mode: 'chat', requestedAttrs: [], disclosedAttrs: [] });
     await host.wait('status', (m) => m.disclosedAttrs.length === 0 && m.self.verified);
-    if (late) check('the older request is no longer known', await answer(older, HANNA) === 404);
+    // Taken without a complaint and dropped: what follows shows that it changed nothing.
+    if (late) check('an answer to the older request is acknowledged', await answer(older, HANNA) === 200);
     const guest = await person(room, 'invited');
     host.send({ type: 'confirm' }); guest.send({ type: 'confirm' });
     const ready = await guest.wait('ready');

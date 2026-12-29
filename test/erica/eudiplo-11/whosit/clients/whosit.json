@@ -1,0 +1,15 @@
+{
+  "$schema": "https://eudiplo.dev/schemas/v4/ClientConfigFile.schema.json",
+  "metadata": {
+    "generation": 1
+  },
+  "spec": {
+    "clientId": "whosit-test",
+    "secret": "whosit-test-secret",
+    "description": "whosit-web under test",
+    "roles": [
+      "presentation:request",
+      "presentation:manage"
+    ]
+  }
+}
