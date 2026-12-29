@@ -32,7 +32,11 @@ const json = (res, code, o) => { res.writeHead(code, { 'content-type': 'applicat
 const verifier = http.createServer(async (req, res) => {
   const p = new URL(req.url, 'http://x').pathname, body = await readBody(req);
   if (p === '/api/oauth2/token') return json(res, 200, { access_token: 'test-token' });
-  if (p === '/api/verifier/config') return json(res, 200, { ok: true });
+  if (p === '/api/verifier/config') {
+    // Slow for the given name alone, as when the verifier is saving something else.
+    if (/"given_name"/.test(body) && !/"family_name"/.test(body)) await sleep(400);
+    return json(res, 200, { ok: true });
+  }
   if (p === '/api/verifier/offer') {
     const id = randomUUID(); offers.set(id, JSON.parse(body).webhook.url);
     return json(res, 200, { uri: `openid4vp://${id}`, crossDeviceUri: `openid4vp://${id}`, session: id });
@@ -183,6 +187,20 @@ try {
     await guest.wait('ready');
     const seen = JSON.stringify(guest.seen);
     check('an answer with more than was asked: the rest is not kept', seen.includes('Hostmann') && !seen.includes('Hanna'), JSON.stringify(guest.last('status').peers));
+  }
+
+  console.log('\nTwo changes in a row, the first one slow to be saved');
+  {
+    const host = await person(randomUUID(), 'creator');
+    await host.wait('auth');
+    host.send({ type: 'set-config', mode: 'chat', requestedAttrs: [], disclosedAttrs: ['given_name'] });
+    host.send({ type: 'set-config', mode: 'chat', requestedAttrs: [], disclosedAttrs: ['given_name', 'family_name'] });
+    await host.wait('status', (m) => m.disclosedAttrs.length === 2);
+    await sleep(700);
+    const shown = host.last('auth');
+    check('the code on the screen still works', !deleted.has(sessionOf(shown)), 'its session was deleted');
+    await answer(shown, HANNA);
+    check('…and signs the person in', await host.wait('status', (m) => m.self.verified, 2000).then(() => true, () => false));
   }
 
   console.log('\nThe ways in');

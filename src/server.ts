@@ -330,6 +330,9 @@ async function ensureAuthOffer(participant: Participant, attrs: SemanticAttr[], 
   const requestId = configId(profiles.map((p) => p.id), attrs);
   // kind:'pid' → the WRP whitelist is enforced against the outgoing query (see eudiplo.ts).
   await ensureVerifierConfig(requestId, dcql, 'pid');
+  // Saving a config can take longer than the whole of a newer offer whose config is known. Going on
+  // would purge that newer session below, and the code on the screen would lead nowhere.
+  if (participant.left || participant.offerSeq !== seq) return false;
   console.log(`[eudiplo] offer ${participant.role} attrs=[${attrs.join(',')}] profiles=[${profiles.map((p) => p.id).join(',')}]`);
   const webhookUrl = `${origin}/webhook/${participant.sessionId}?t=${participant.webhookToken}`;
   const redirectUri = roomId ? walletReturnUrl(origin, roomId, participant.ws) : undefined;
