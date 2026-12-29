@@ -86,8 +86,14 @@ console.log('3. helper output covers what is sent');
     const bodies = [];
     // What EUDIPLO holds per config id (registration_cert), e.g. a certificate from the EUDI Hub.
     const stored = JSON.parse(process.env.STORED || '{}');
+    let busy = Number(process.env.BUSY || 0);
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith('/api/oauth2/token')) return new Response(JSON.stringify({ access_token: 't' }), { status: 200 });
+      if (String(url).endsWith('/api/verifier/config') && busy-- > 0) {
+        if (process.env.BUSY_STATUS) return new Response('{}', { status: Number(process.env.BUSY_STATUS) });
+        if (process.env.ARRIVES) stored.pid1 = JSON.parse(process.env.ARRIVES);
+        return new Response(JSON.stringify({ code: 'CONFIG_WRITER_ACTIVE', operationId: 'op-1' }), { status: 409 });
+      }
       if (String(url).endsWith('/api/verifier/config')) { bodies.push(JSON.parse(init.body)); return new Response('{}', { status: 200 }); }
       const prefix = 'http://verifier.test/api/verifier/config/';
       if (String(url).startsWith(prefix) && (!init?.method || init.method === 'GET')) {
@@ -139,6 +145,21 @@ console.log('3. helper output covers what is sent');
   try { u = JSON.parse(unread.out.split('\n').pop()); } catch {}
   check('if the read-back fails, the config is saved without the field (EUDIPLO keeps what it holds)', u.pid === 'ok' && u.bodies?.find((b) => b.id === 'pid1')?.spec === undefined && /Could not read verifier config pid1 back \(HTTP 500\)/.test(unread.err), unread.out || unread.err);
   check('without an own certificate the config id is the shared one', z.bodies?.some((b) => b.id === 'pid1') && !z.bodies?.some((b) => b.access), none.out);
+
+  console.log('4a1. another configuration change of the tenant is running');
+  const saved = (env) => { const x = tsx(code, { ...egressEnv, ...env }); try { return { ...JSON.parse(x.out.split('\n').pop()), raw: x.out || x.err }; } catch { return { raw: x.out || x.err }; } };
+  const busy = saved({ BUSY: '3' });
+  check('it waits and saves then', busy.pid === 'ok' && busy.cat === 'ok' && busy.bodies?.length === 2, busy.raw);
+  const arrives = saved({ BUSY: '1', ARRIVES: JSON.stringify({ jwt: hub }) });
+  check('a certificate that arrives while it waits is kept', arrives.bodies?.find((b) => b.id === 'pid1')?.jwt === hub, arrives.raw);
+  const between = saved({ BUSY: '2', BUSY_STATUS: '500' });
+  check('a 500 in between is tried again', between.pid === 'ok' && between.bodies?.length === 2, between.raw);
+  const broken = saved({ BUSY: '3', BUSY_STATUS: '500' });
+  check('…but not for ever', /threw:.*500/.test(broken.pid), broken.raw);
+  const stuck = saved({ BUSY: '1000' });
+  check('a lock that stays: gives up and names the operation, not "file-managed"', /threw:.*interrupted \(operation op-1\)/.test(stuck.pid) && !/file-managed/.test(stuck.pid), stuck.raw);
+  const managed = saved({ BUSY: '1', BUSY_STATUS: '409' });
+  check('any other 409 is still said to be file-managed, at once', /threw:.*file-managed/.test(managed.pid), managed.raw);
 
   console.log('4b. access certificate per instance');
   const own = tsx(code, { ...egressEnv, EUDIPLO_ACCESS_KEY_CHAIN_ID: 'hub-sandbox' });

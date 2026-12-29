@@ -141,6 +141,15 @@ async function postJson(path: string, body: unknown, token?: string): Promise<an
   return json;
 }
 
+/**
+ * EUDIPLO lets one configuration change of a tenant run at a time and refuses every other one with
+ * a 409 and this code. Several instances can share a tenant, and all of them save their configs
+ * after a restart, so meeting another one is normal: wait and try again.
+ */
+const writerActive = (e: any): boolean => e?.status === 409 && e.body?.code === 'CONFIG_WRITER_ACTIVE';
+/** A change takes some 10 ms. A lock still held after this long was left behind by a crash. */
+const WRITER_WAIT_MS = 5_000;
+
 /** Root login → rotate the tenant secret → tenant token. The tenant secret is
  *  not static (it gets rotated), so it is recovered through the root account. */
 let rootPathWarned = false;
@@ -429,13 +438,17 @@ export async function ensureVerifierConfig(logicalId: string, dcql: DcqlQuery, k
   const formats = [...new Set(dcql.credentials.map((c) => c.format))].join('+');
   const purpose = kind === 'pid' ? ` purpose=${WRP_PURPOSE_ID}` : '';
   const statusMode = statusCheckMode();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const token = await getToken(attempt === 1);
+  const giveUp = Date.now() + WRITER_WAIT_MS;
+  let pause = 50, serverErrors = 0, renewToken = false, renewed = false;
+  for (;;) {
+    const token = await getToken(renewToken);
+    renewToken = false;
     try {
       // Read before write: a certificate requested from the EUDI Hub lives only in this config
       // at EUDIPLO, and the save below must not throw it away (see registrationCertFor).
       // If that read fails, the field is left out: EUDIPLO keeps what it holds, unchecked, and the
       // sign-in goes ahead instead of failing on a lookup.
+      // Read again for every attempt: a certificate may have arrived while this one waited.
       let stored: StoredRegistrationCert | undefined;
       let unread = false;
       if (!registrationCert()) {
@@ -467,13 +480,23 @@ export async function ensureVerifierConfig(logicalId: string, dcql: DcqlQuery, k
       }
       return;
     } catch (e: any) {
-      // POST is an upsert since EUDIPLO 7, so 409 no longer means "exists already": it means
+      // 500: the other change ended between EUDIPLO's attempt to take the lock and its look at who
+      // holds it. Not every 500 is that, hence only two more attempts.
+      if ((writerActive(e) || (e?.status === 500 && serverErrors++ < 2)) && Date.now() + pause < giveUp) {
+        await new Promise((done) => setTimeout(done, pause * (0.5 + Math.random())));
+        pause = Math.min(pause * 2, 500);
+        continue;
+      }
+      if (writerActive(e)) {
+        throw new Error(`EUDIPLO: verifier config ${id} was not saved, another configuration change of the tenant is still running or was interrupted (operation ${e.body.operationId ?? 'unknown'}) — an interrupted one has to be released in EUDIPLO`);
+      }
+      // POST is an upsert since EUDIPLO 7, so any other 409 no longer means "exists already": it means
       // the config is file-managed (config import) and refuses API writes. Caching that as
       // success would leave a stale config in place without a word.
       if (e.status === 409) {
         throw new Error(`EUDIPLO: verifier config ${id} is file-managed and refuses API updates — detach it in EUDIPLO or drop it from the config import`);
       }
-      if (e.status === 401 && attempt === 0) { cachedToken = null; continue; }
+      if (e.status === 401 && !renewed) { cachedToken = null; renewToken = renewed = true; continue; }
       throw e;
     }
   }
