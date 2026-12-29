@@ -171,6 +171,14 @@ try {
   await deliver(offers.get(sess2).url, { status: 'failed', session: sess2, outcome: { result: 'failed', error: 'access_denied' } });
   check('failed, without claims', (await (await fetch(`${A}/modules/demo-modul/stand/${s2.id}`)).json()).state === 'failed');
 
+  console.log('\nA completed one without everything that was asked for');
+  for (const [name, values] of [['a name missing', { given_name: 'Erika' }], ['no claims', {}], ['objects for names', { given_name: {}, family_name: {} }]]) {
+    const s = await (await post(`${A}/modules/demo-modul/start`, { attrs: ['given_name', 'family_name'] })).json();
+    const sess = String(s.uri).split('session=')[1];
+    await deliver(offers.get(sess).url, { status: 'completed', session: sess, credentials: [{ values: [values] }] });
+    check(`${name}: failed`, (await (await fetch(`${A}/modules/demo-modul/stand/${s.id}`)).json()).state === 'failed');
+  }
+
   console.log('\nThe record');
   // Without the audit-trail module the record goes to stdout (src/audit.ts), one JSON line each.
   const audit = appLog.join('').split('\n').filter((l) => /^(\S+ \S+ )?\[audit\] /.test(l)).map((l) => l.replace(/^\S+ \S+ (?=\[audit\] )/, '')).join('\n');

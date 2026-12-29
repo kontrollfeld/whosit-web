@@ -19,7 +19,7 @@
  */
 import { createHash } from 'crypto';
 import type { CredentialFormat, DcqlQuery } from './credential-profiles';
-import { claimQuery } from './credential-profiles';
+import { claimQuery, saysSomething } from './credential-profiles';
 
 export interface CatalogClaim {
   /** DCQL claim path in the credential's own namespace (e.g. ["member_id"]). */
@@ -214,9 +214,10 @@ export function extractCatalogClaims(c: CatalogCredential, payload: any): Record
   return out;
 }
 
-/** All mandatory claims present? (A partial presentation must not count as success.) */
+/** All mandatory claims present, and none of them empty? (A partial presentation must not count
+ *  as success.) */
 export function hasMandatoryClaims(c: CatalogCredential, claims: Record<string, any>): boolean {
-  return c.claims.filter((cl) => cl.mandatory !== false).every((cl) => claimKey(cl) in claims);
+  return c.claims.filter((cl) => cl.mandatory !== false).every((cl) => saysSomething(claims[claimKey(cl)]));
 }
 
 /** The EUDIPLO config id for a catalog credential — one per credential definition, shared by a

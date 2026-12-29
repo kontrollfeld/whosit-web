@@ -258,6 +258,66 @@ try {
   check('an unknown failure shape is logged by field names', /verification failed \(code unknown: status=failed keys=\[session,status\]\)/.test(appLog.join('')), 'no "code unknown" line with the field names');
 
   // ---------------------------------------------------------------------------
+  console.log('\nA completed session is not enough: every claim asked for has to be there');
+  const completed = (...values) => ({ status: 'completed', session: randomUUID(), credentials: [{ id: 'pid_mdoc', values }] });
+  await Promise.all([
+    ['no credentials at all', { status: 'completed', session: randomUUID() }],
+    ['an empty credentials list', { status: 'completed', session: randomUUID(), credentials: [] }],
+    ['a credential without claims', completed({})],
+    ['only one of the two names', completed({ given_name: 'Erika' })],
+    ['a name that is null', completed({ given_name: 'Erika', family_name: null })],
+    ['objects instead of names', completed({ given_name: {}, family_name: {} })],
+    ['both names empty', completed({ given_name: '', family_name: '  ' })],
+  ].map(async ([name, body]) => {
+    const { guest, url } = await newGuestWithWebhookUrl(randomUUID());
+    clients.push(guest);
+    const firstOffer = guest.find('auth')?.uri;
+    check(`${name} -> 200`, (await rawCallback(url, body)) === 200);
+    const told = await guest.wait('auth-failed').then(() => true, () => false);
+    check(`${name}: guest told auth-failed`, told, 'no auth-failed');
+    const fresh = await guest.wait('auth', (m) => m.uri !== firstOffer).then(() => true, () => false);
+    check(`${name}: a fresh offer replaces the used one`, fresh, 'no new offer');
+    check(`${name}: guest stays unverified`, !guest.find('status', (m) => m.self?.verified === true), 'an incomplete presentation verified the guest');
+  }));
+  check('the log names what is missing, by attribute', /verification failed \(incomplete: family_name\)/.test(appLog.join('')), 'no "(incomplete: family_name)" in the log');
+  {
+    // The German PID says "" for "not provided": a person with a single name must get through.
+    const { guest, url } = await newGuestWithWebhookUrl(randomUUID());
+    clients.push(guest);
+    check('a single name -> 200', (await rawCallback(url, completed({ given_name: '', family_name: 'Mustermann' }))) === 200);
+    const ok = await guest.wait('status', (m) => m.self?.verified === true).then(() => true, () => false);
+    check('a single name (the other one empty) is verified', ok, 'a person with one name cannot identify');
+  }
+
+  // ---------------------------------------------------------------------------
+  console.log('\nThe callback never arrives: the verifier is asked instead');
+  await Promise.all([
+    (async () => {
+      const { guest, url } = await newGuestWithWebhookUrl(randomUUID());
+      clients.push(guest);
+      guest.send({ type: 'auth-watch' });
+      const id = sessionForWebhook(offers, url);
+      results.record(id, { status: 'fetched' });
+      check('lost callback: the page learns that the wallet has the request', await guest.wait('auth-progress').then(() => true, () => false), 'no auth-progress');
+      results.record(id, completed({ given_name: 'Erika', family_name: 'Mustermann' }));
+      const ok = await guest.wait('status', (m) => m.self?.verified === true, 12_000).then(() => true, () => false);
+      check('lost callback, presented: verified all the same', ok, 'the person waits in front of a used code');
+      check('…and the callback that comes after all counts for nothing', (await callback(url)) === 401);
+    })(),
+    (async () => {
+      const { guest, url } = await newGuestWithWebhookUrl(randomUUID());
+      clients.push(guest);
+      const firstOffer = guest.find('auth')?.uri;
+      guest.send({ type: 'auth-watch' });
+      results.record(sessionForWebhook(offers, url), { status: 'failed', outcome: { result: 'failed', error: 'access_denied' } });
+      const told = await guest.wait('auth-failed', undefined, 12_000).then(() => true, () => false);
+      check('lost callback, declined: guest told auth-failed', told, 'no auth-failed');
+      const fresh = await guest.wait('auth', (m) => m.uri !== firstOffer).then(() => true, () => false);
+      check('lost callback, declined: a fresh offer follows', fresh, 'no new offer');
+    })(),
+  ]);
+
+  // ---------------------------------------------------------------------------
   console.log('\nThe callback is a trigger, not evidence (read back from the verifier)');
   {
     // Someone who learnt the webhook URL — token included — posts a success the verifier never

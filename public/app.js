@@ -614,13 +614,19 @@ function attrIconEl(key) {
 }
 
 function titleCase(s) { return String(s || '').toLowerCase().split(' ').map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w)).join(' '); }
+// An empty name part is a statement of its own: somebody with a single name presents the other one
+// empty (German PID: an empty string means "not provided"). Said, never shown as a blank value.
+function nameResult(label, v) {
+  if (v == null) return null;
+  return String(v).trim() ? { label, value: titleCase(v) } : { label, value: t('nicht angegeben'), muted: true };
+}
 // One renderer per whitelisted attribute. `default: null` means an unknown claim key is
 // never rendered — so even if a payload carried something out of scope (the server strips
 // it in normalizeClaims), it could not surface in the UI either.
 function attrResult(key, claims) {
   switch (key) {
-    case 'family_name': return claims.family_name != null ? { label: 'Nachname', value: titleCase(claims.family_name) } : null;
-    case 'given_name': return claims.given_name != null ? { label: 'Vorname', value: titleCase(claims.given_name) } : null;
+    case 'family_name': return nameResult('Nachname', claims.family_name);
+    case 'given_name': return nameResult('Vorname', claims.given_name);
     // Only `true` is a statement. The age groups are computed when the PID is issued and only ever
     // confirm a minimum age, so `false` does not mean "under 18" (German PID rulebook): it reads
     // "nicht nachgewiesen", without the tick, never "Nein".

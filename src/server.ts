@@ -38,7 +38,7 @@ const OPERATOR = readOperatorPages();
 const RELYING_PARTY = relyingParty(BRANDING?.name);
 /** Null unless the operator marked this instance as a test (EUDI_TEST_INSTANCE). */
 const TEST_INSTANCE = testInstance(RELYING_PARTY);
-import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, pidConfigId as configId, type SemanticAttr, type CredentialProfile } from './credential-profiles';
+import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, missingClaims, detectPresentedProfile, pidConfigId as configId, type SemanticAttr, type CredentialProfile } from './credential-profiles';
 import { buildTransactionData, bindingSupported, bindingEnabled, normalizeFingerprint, sdpMatchesBinding, type TransactionDataEntry } from './channel-binding';
 import {
   resolveAttributes, partitionAttributes, PolicyViolationError, policyDescriptor,
@@ -207,36 +207,65 @@ async function verifierStatusRound(): Promise<void> {
  *
  * The webhook only tells us the END of a presentation. That a wallet has scanned the code and
  * fetched the request is visible only as the session's status at EUDIPLO (`active` → `fetched`).
- * So while the participant has the wallet modal open — and only then — that status is polled,
- * every two seconds, for at most ten minutes, and `auth-progress` is sent once it reads `fetched`.
+ * So once the participant has opened the wallet modal, that status is polled, every two seconds,
+ * for at most ten minutes, and `auth-progress` is sent once it reads `fetched`.
  *
- * Read-only and best effort: a failed lookup ends the watch and the modal simply stays in its
- * default state, which is what it showed before this existed. Ends by itself on a new offer,
- * on success, on a closed socket and on any final status.
+ * It also catches a callback that never arrives: the verifier may send it only once, and a restart
+ * or a network fault at that moment would leave the person waiting in front of a used code. A final
+ * status that is still unanswered at the NEXT look is settled from here, on the same read-back the
+ * callback uses. One look later, so that the callback normally comes first.
+ *
+ * Read-only and best effort: three failed lookups in a row end the watch, and the modal stays as
+ * it is. It pauses while the socket is closed — a phone suspends the page while its wallet is in
+ * front — and ends by itself on a new offer, on success and when the participant is gone.
  */
-const walletWatches = new WeakMap<Participant, ReturnType<typeof setInterval>>();
-function watchWalletFetch(participant: Participant): void {
-  if (VERIFIER_OFF || walletWatches.has(participant) || !participant.verifierSessionId) return;
+const walletWatches = new WeakMap<Participant, { sessionId: string; timer: ReturnType<typeof setInterval> }>();
+const FINAL_STATUS: readonly unknown[] = ['completed', 'failed', 'cancelled'];
+function watchWalletFetch(room: Room, participant: Participant, origin: string): void {
   const sessionId = participant.verifierSessionId;
+  if (VERIFIER_OFF || !sessionId) return;
+  const running = walletWatches.get(participant);
+  if (running?.sessionId === sessionId) return;
+  // A watch for an offer that was replaced since.
+  if (running) clearInterval(running.timer);
   const until = Date.now() + 10 * 60_000;
+  const current = () => !participant.verified && participant.verifierSessionId === sessionId
+    && room.participants.includes(participant) && Date.now() <= until;
   let busy = false;
-  const stop = () => { clearInterval(timer); walletWatches.delete(participant); };
+  let fetched = false;
+  let final = false;
+  let failures = 0;
+  const stop = () => {
+    clearInterval(timer);
+    if (walletWatches.get(participant)?.timer === timer) walletWatches.delete(participant);
+  };
   const timer = setInterval(async () => {
     if (busy) return;
-    if (participant.verified || participant.ws.readyState !== participant.ws.OPEN
-      || participant.verifierSessionId !== sessionId || Date.now() > until) return stop();
+    if (!current()) return stop();
+    if (participant.ws.readyState !== participant.ws.OPEN) return;
     busy = true;
     try {
       const status = (await verifierGet(`/api/session/${encodeURIComponent(sessionId)}`))?.status;
-      if (status === 'fetched') { send(participant.ws, { type: 'auth-progress', state: 'fetched' }); stop(); }
-      else if (status && status !== 'active') stop();
+      failures = 0;
+      if (!current()) return stop();
+      if (status === 'fetched' && !fetched) {
+        fetched = true;
+        send(participant.ws, { type: 'auth-progress', state: 'fetched' });
+      } else if (FINAL_STATUS.includes(status)) {
+        if (!final) { final = true; return; }
+        stop();
+        const payload = await confirmedPresentation({}, sessionId);
+        if (!payload || !current()) return;
+        console.warn(`[webhook] ${participant.role}: no callback for a finished presentation — settled by asking the verifier`);
+        settlePresentation(room, participant, payload, origin);
+      } else if (status && status !== 'active' && status !== 'fetched') stop();
     } catch {
-      stop();
+      if (++failures >= 3) stop();
     } finally {
       busy = false;
     }
   }, 2000);
-  walletWatches.set(participant, timer);
+  walletWatches.set(participant, { sessionId, timer });
 }
 
 async function reissueAuthOffer(participant: Participant, room: Room, origin: string): Promise<void> {
@@ -1523,14 +1552,29 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     return;
   }
 
-  // Require a POSITIVE proof of a successful presentation (see isVerificationSuccess).
-  // normalizeClaims maps any format (mdoc / SD-JWT / …) onto the canonical claim keys.
-  const success = isVerificationSuccess(payload);
+  settlePresentation(room, participant, payload, publicOriginFrom(req));
+  res.status(200).send('OK');
+}
+
+/**
+ * Act on what the verifier recorded for a participant's current offer — reached from its callback,
+ * or from watchWalletFetch when that callback never came. Synchronous on purpose: whoever gets here
+ * first settles the offer, and the other finds it replaced.
+ */
+function settlePresentation(room: Room, participant: Participant, payload: Record<string, unknown>, origin: string): void {
   // Attributes this participant is asked to present. Nothing else in the answer is kept.
   const attrs = attrsFor(room, participant);
   const claims: Record<string, any> = Object.fromEntries(
     Object.entries(normalizeClaims(payload)).filter(([k]) => (attrs as readonly string[]).includes(k)),
   );
+  // Which format actually arrived? Not determinable → undefined.
+  const presented = detectPresentedProfile(payload, selectedProfiles());
+  // Require a POSITIVE proof of a successful presentation (see isVerificationSuccess), and every
+  // attribute that was asked for (see missingClaims).
+  // normalizeClaims maps any format (mdoc / SD-JWT / …) onto the canonical claim keys.
+  const completed = isVerificationSuccess(payload);
+  const missing = completed ? missingClaims(attrs, claims, presented) : [];
+  const success = completed && !missing.length;
   // The session that was read back. Normally the id noted with the offer; for an offer whose
   // response carried no id it is the one the callback named, and noting it keeps the purge working.
   if (typeof payload.session === 'string' && payload.session) participant.verifierSessionId = payload.session;
@@ -1605,7 +1649,6 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
       participantLeft(room, room.participants.length);
       for (const peer of peers) send(peer.ws, { type: 'peer-left', from: participant.peerId });
       if (peers.length) broadcastStatus(room);
-      res.status(200).send('OK');
       return;
     }
     // SIGN-IN, not yet the call. On a gated instance the host's first presentation only admits
@@ -1632,14 +1675,11 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
       send(participant.ws, { type: 'host-admitted', session });
       broadcastStatus(room);
       maybeConnect(room);
-      res.status(200).send('OK');
-      void reissueAuthOffer(participant, room, publicOriginFrom(req));
+      void reissueAuthOffer(participant, room, origin);
       return;
     }
-    // Which format actually arrived? For the audit record — mdoc and SD-JWT VC differ
-    // considerably in verifier maturity, so the trust path belongs in the evidence. Not
-    // determinable → left empty.
-    const presented = detectPresentedProfile(payload, selectedProfiles());
+    // The format goes into the audit record — mdoc and SD-JWT VC differ considerably in verifier
+    // maturity, so the trust path belongs in the evidence.
     const ev: VerificationEvent = {
       type: 'verified', at: new Date().toISOString(),
       roomId: room.id, role: participant.role, clientId: participant.clientId,
@@ -1651,7 +1691,7 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     broadcastStatus(room);
     maybeConnect(room);
   } else {
-    console.log(`[webhook] ${participant.role} verification failed${failureLogSuffix(payload)}`);
+    console.log(`[webhook] ${participant.role} verification failed${missing.length ? ` (incomplete: ${missing.join(',')})` : failureLogSuffix(payload)}`);
     recordVerification({
       type: 'verification-failed', at: new Date().toISOString(),
       roomId: room.id, role: participant.role, clientId: participant.clientId,
@@ -1661,10 +1701,8 @@ async function handleWebhook(req: express.Request, res: express.Response): Promi
     // An offer is consumed by EUDIPLO after ONE attempt ("The presentation offer has already
     // been used"). Without renewal the page would keep showing the same dead QR code — the
     // retry could not possibly succeed.
-    void reissueAuthOffer(participant, room, publicOriginFrom(req));
+    void reissueAuthOffer(participant, room, origin);
   }
-
-  res.status(200).send('OK');
 }
 
 // The operator's own site (see ./operator-pages): short paths, root files, redirects, 404 page.
@@ -2248,7 +2286,7 @@ wss.on('connection', (ws, request) => {
     if (msg.type === 'auth-watch') {
       const hit = ext.roomStore.findByWs(ws);
       if (!hit || hit.participant.verified) return;
-      watchWalletFetch(hit.participant);
+      watchWalletFetch(hit.room, hit.participant, origin);
       return;
     }
     if (msg.type === 'renew-auth') {

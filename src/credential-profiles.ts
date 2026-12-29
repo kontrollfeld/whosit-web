@@ -467,6 +467,48 @@ export function normalizeClaims(payload: any): Record<string, any> {
   return out;
 }
 
+/** Does the value say anything? `false` and `0` do; an empty string, list or object does not. */
+export function saysSomething(v: unknown): boolean {
+  if (v == null) return false;
+  if (typeof v === 'string') return v.trim() !== '';
+  if (typeof v === 'object') return Object.values(v as object).some(saysSomething);
+  return true;
+}
+
+/** Text in both formats, so anything else in its place is not a name. */
+const NAME_ATTRS: readonly SemanticAttr[] = ['given_name', 'family_name'];
+
+/**
+ * What a presentation still owes, as attribute names; empty when it is complete.
+ *
+ * The verifier checks the answer against the query. This is the second look at the same question:
+ * a completed session whose claims are missing or unusable must not make somebody verified.
+ *
+ * Every wallet attribute asked for has to be there. An EMPTY value is not a missing one: in the
+ * German PID an empty string means "not provided", and somebody with a single name presents the
+ * other one empty. They are let through — but not a presentation that says nothing at all, nor one
+ * asked for a name that names nobody.
+ */
+export function missingClaims(
+  attrs: readonly SemanticAttr[],
+  claims: Record<string, any>,
+  presented?: CredentialProfile,
+): SemanticAttr[] {
+  // An attribute the presented format cannot express was never in the query (see buildDcql).
+  const asked = attrs.filter((a) => WALLET_REQUESTABLE.includes(a) && (!presented || presented.supports(a)));
+  const missing = asked.filter((a) => {
+    const v = claims[a];
+    if (v == null) return true;
+    if (NAME_ATTRS.includes(a)) return typeof v !== 'string';
+    if (a === 'age_over_18') return ![true, false, 'true', 'false'].includes(v);
+    return false;
+  });
+  if (missing.length) return missing;
+  const names = asked.filter((a) => NAME_ATTRS.includes(a));
+  const mustSay = names.length ? names : asked;
+  return mustSay.some((a) => saysSomething(claims[a])) ? [] : [...mustSay];
+}
+
 /**
  * Stable EUDIPLO config id for a (profile set × attribute set) combination — so a Community
  * mdoc-only request and a Pro multi-format request register distinct configs, and a call and a

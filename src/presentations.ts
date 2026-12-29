@@ -23,7 +23,7 @@
 import { randomUUID, timingSafeEqual } from 'crypto';
 import type { Request, Response } from 'express';
 import { createVerifierOffer, confirmedPresentation, ensureVerifierConfig, isVerificationSuccess, failureLogSuffix } from './eudiplo';
-import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, pidConfigId, type SemanticAttr } from './credential-profiles';
+import { buildDcql, selectedProfiles, profilesFor, normalizeClaims, detectPresentedProfile, missingClaims, pidConfigId, type SemanticAttr } from './credential-profiles';
 import { partitionAttributes, policyDescriptor, isDerived, requiresWalletPresentation } from './wrp-policy';
 import { purgeVerifierSession } from './verifier-session';
 import { catalogEntry, buildCatalogDcql, extractCatalogClaims, hasMandatoryClaims, catalogConfigId } from './credential-catalog';
@@ -183,6 +183,7 @@ export async function handlePresentationWebhook(req: Request, res: Response, dep
   // presentation's own attributes.
   const claims: Record<string, unknown> = {};
   let ok: boolean;
+  let incomplete: string[] = [];
   const cred = p.credential ? catalogEntry(p.credential) : undefined;
   if (p.credential) {
     // A catalog credential: its own claims, by the catalog's paths — and every mandatory one, or
@@ -193,6 +194,8 @@ export async function handlePresentationWebhook(req: Request, res: Response, dep
     const all = normalizeClaims(payload);
     for (const a of p.attrs) if (a in all) claims[a] = all[a];
     ok = isVerificationSuccess(payload);
+    if (ok) incomplete = missingClaims(p.attrs, claims, detectPresentedProfile(payload, selectedProfiles()));
+    ok = ok && !incomplete.length;
   }
   purgeVerifierSession(p.verifierSessionId, ok ? 'verified' : 'failed');
   p.verifierSessionId = undefined;
@@ -211,7 +214,7 @@ export async function handlePresentationWebhook(req: Request, res: Response, dep
     console.log(`[presentation] ${p.module}: verified, claims=[${Object.keys(claims).join(',')}]`);
   } else {
     p.state = 'failed';
-    console.log(`[presentation] ${p.module}: failed${failureLogSuffix(payload)}`);
+    console.log(`[presentation] ${p.module}: failed${incomplete.length ? ` (incomplete: ${incomplete.join(',')})` : failureLogSuffix(payload)}`);
   }
   deps.record(ev);
   res.status(200).send('OK');

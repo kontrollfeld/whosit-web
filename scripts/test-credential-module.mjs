@@ -223,6 +223,10 @@ try {
   check('started', !!s.id && offers.has(sess));
   await deliver(offers.get(sess), { status: 'completed', session: sess, credentials: [{ values: [{ since: '2020' }] }] });
   check('a presentation without the mandatory field fails', (await get(`/dn/stand/${s.id}`)).state === 'failed');
+  const sEmpty = await (await post(`${A}/dn/start`, { id: 'mitglied' })).json();
+  const sessEmpty = String(sEmpty.uri).split('/').pop();
+  await deliver(offers.get(sessEmpty), { status: 'completed', session: sessEmpty, credentials: [{ values: [{ member_id: '', since: '2020' }] }] });
+  check('nor one whose mandatory field is empty', (await get(`/dn/stand/${sEmpty.id}`)).state === 'failed');
   const s2 = await (await post(`${A}/dn/start`, { id: 'mitglied' })).json();
   const sess2 = String(s2.uri).split('/').pop();
   await deliver(offers.get(sess2), { status: 'completed', session: sess2, credentials: [{ values: [{ member_id: 'M-7', given_name: 'Mallory' }] }] });
