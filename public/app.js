@@ -4803,6 +4803,16 @@ function initCallHead() {
   const noticeBox = $('ch-notice'), noticeText = $('ch-notice-text'), noticeBtn = $('ch-notice-btn');
   const modeBadge = $('ch-mode');
   let modeKey = '';
+  /** Where the mode stands: beside the logo on a phone, where that row has room, and after the step
+   *  in the title row on a wide screen, where the logo's column is exactly as wide as the side column
+   *  below it and has no room left (style.css .ch-mode). */
+  const narrowHead = matchMedia('(max-width: 640px)');
+  function placeMode() {
+    const home = narrowHead.matches ? $('ch-mode-home') : $('ch-top');
+    if (modeBadge && home && modeBadge.parentElement !== home) home.appendChild(modeBadge);
+  }
+  narrowHead.addEventListener('change', placeMode);
+  placeMode();
   /** The connection mode as icon and word, the icon taken from the setup's own buttons. Only once the
    *  server has spoken: before that a guest's `mode` is still the default. Not in the call — what it
    *  is shows there by itself. */

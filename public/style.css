@@ -313,8 +313,9 @@ header { margin-bottom: 22px; }
 .ch-logo { grid-area: logo; display: flex; align-items: center; gap: 6px; }
 .ch-logo-btn { display: block; width: 220px; padding: 0; border: 0; background: none; box-shadow: none; line-height: 0; border-radius: 8px; transition: width var(--t); }
 .ch-logo-btn:disabled { cursor: default; opacity: 1; }
-/* The connection mode (app.js renderMode): top right of the head on a phone, next to the logo
-   on a wide screen. */
+/* The connection mode (app.js renderMode): top right of the head on a phone, in the title row
+   after the step on a wide screen (app.js placeMode). Beside the logo there it did not fit the
+   side column's width and ran into the step's sentence (until 2026-12-30). */
 .ch-mode {
   margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none;
   padding: 3px 10px 3px 8px; border-radius: 999px; background: var(--ch-accent-soft); color: var(--ch-accent);
@@ -346,6 +347,8 @@ header { margin-bottom: 22px; }
 .ring-sound:hover:not(:disabled) { background: #f1f5f9; color: var(--ch-muted); border-color: #cfd8e6; }
 .ring-sound[aria-pressed="false"] { color: var(--ch-muted); }
 .ch-main { grid-area: main; min-width: 0; display: grid; gap: 6px; justify-items: start; }
+.ch-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; max-width: 100%; }
+.ch-top .ch-mode { margin-left: 0; }
 .ch-status {
   min-width: 0; max-width: 100%; display: grid; gap: 3px; justify-items: start; justify-content: start; align-content: center; text-align: left;
   padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; min-height: 0; white-space: normal;

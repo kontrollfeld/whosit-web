@@ -47,20 +47,23 @@
          and what just happened. On light ground in both themes: the ring is the colour file. -->
     <div id="call-head" class="call-head" hidden>
       <div class="ch-card">
-        <div class="ch-logo">
+        <div id="ch-mode-home" class="ch-logo">
           <button type="button" id="ch-logo-btn" class="ch-logo-btn" aria-label="whosit — EUDI Verified Contact"></button>
           <button id="ring-sound" class="theme-toggle ring-sound" type="button" aria-pressed="true" aria-label="Töne: an" hidden></button>
           <!-- The way this check runs (Video, Audio, Chat, Vor Ort), through the whole flow up to the
-               call: a guest arrives by link or QR code and has not chosen it. Display only. -->
+               call: a guest arrives by link or QR code and has not chosen it. Display only. Here on a
+               phone; on a wide screen app.js moves it into the title row (.ch-top). -->
           <span id="ch-mode" class="ch-mode" role="img" hidden></span>
         </div>
         <!-- Before the call: the step, one sentence on it (the rest behind ⓘ) and who is how far,
              as small pills (a tap shows the full lines). In the call: name, duration, encryption. -->
         <div class="ch-main">
-          <button type="button" id="ch-status" class="ch-status" disabled>
-            <span id="ch-title" class="ch-title"></span>
-            <span id="ch-sub" class="ch-sub"></span>
-          </button>
+          <div id="ch-top" class="ch-top">
+            <button type="button" id="ch-status" class="ch-status" disabled>
+              <span id="ch-title" class="ch-title"></span>
+              <span id="ch-sub" class="ch-sub"></span>
+            </button>
+          </div>
           <div id="ch-say" class="ch-say" hidden>
             <span id="ch-say-text"></span>
             <button type="button" id="ch-info" class="ch-info" aria-expanded="false" aria-controls="ch-more" aria-label="Mehr dazu" data-i18n-attr="aria-label" hidden>i</button>
