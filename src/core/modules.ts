@@ -182,6 +182,8 @@ export interface LoadedModule extends ModuleManifest {
   hostSignIn?: import('./ports').HostSignInLink;
   /** A page after the call (ports `AfterCallPage`). */
   afterCall?: import('./ports').AfterCallPage;
+  /** Content at the start of a call (ports `StartPanel`). */
+  startPanel?: import('./ports').StartPanel;
   /** Functions that need to hear the call (ports `CallAudioFunction`). */
   callAudio?: import('./ports').CallAudioFunction[];
 }

@@ -1979,6 +1979,25 @@ body.pre-start.wizard[data-wkind="mode"] .app-strengths { display: block; }
 @media (min-width: 1020px) {
   body:not(.in-call):not(.call-ended) .app-strengths { display: block; }
 }
+/* A module's content at the start of a call (app.js applyStartPanel): below the points in the side
+   column of wide screens, where those shorten to their headings; on narrow screens one row below the
+   head instead, shown under the same rule as the card, which it then replaces. An exception to a
+   point (.strength-more) and what it does not promise (.strength-limit) are never shortened away. */
+.start-panel, .start-row { display: none; }
+@media (min-width: 1020px) {
+  .start-panel:not([hidden]) { display: block; border-top: 1px solid var(--border); margin: 18px 0 0; padding: 18px 0 14px; }
+  body.has-start-panel #app-strengths > .strength { align-items: center; gap: 10px; margin-bottom: 7px; }
+  body.has-start-panel #app-strengths > .strength p:not(.strength-more):not(:has(.strength-limit)),
+  body.has-start-panel #app-strengths > .strength p:has(.strength-limit) > :not(.strength-limit) { display: none; }
+  body.has-start-panel #app-strengths > .strength .s-ic { width: 30px; height: 30px; border-radius: 9px; }
+  body.has-start-panel #app-strengths > .strength .s-ic svg { width: 17px; height: 17px; }
+  body.has-start-panel #app-strengths > .strength h3 { font-size: 0.88rem; margin: 0; }
+}
+@media (max-width: 1019px) {
+  body.pre-start:not(.wizard) .start-row:not([hidden]),
+  body.pre-start.wizard[data-wkind="mode"] .start-row:not([hidden]) { display: block; max-width: 760px; margin: 0 auto 16px; }
+  body.has-start-row .app-strengths { display: none !important; }
+}
 .app-strengths h2 { font-size: 0.95rem; margin: 0 0 14px; color: var(--navy); }
 /* a <details> since 2026-11-15: folded, only its heading, as a row that opens */
 .app-strengths > summary { list-style: none; cursor: pointer; display: flex; align-items: center; }

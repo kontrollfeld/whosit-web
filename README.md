@@ -1085,6 +1085,17 @@ EUDI_MODULES=@whosit/audit-trail,@whosit/qes-device   # or paths: ./instance/nod
   had a call, one answer each. Tickets live in memory for a day. One module's page at a time;
   only that module may use the tickets, while its feature is on. `/capabilities` names the page
   (`afterCall`). Tested in `test:after-call`.
+- **Content at the start of a call** (`startPanel: { script }` in what `register()` returns, since
+  2027-01-01): something to read for people who only got a link, before anybody has identified
+  themselves. The core imports the script from the module's browser files and calls its
+  `mount({ panel, hint, benefits, facts })`: `panel` is the lower part of the side column on wide
+  screens, `hint` a row below the head on narrow ones, `benefits()` a copy of the page's own points.
+  `facts` says the role (host or guest), the language, the instance's name, and whether wallets are
+  asked and calls can be heard here — nothing about a person, not the room. What `mount` returns
+  may have `update(facts)` and `close()` (the start is over; it can come back, then `update`
+  follows). If the script fails, the page is the
+  one without a module. Not in an embedded call, not in the native app. One module's content at a
+  time; `/capabilities` names the script (`startPanel`). Tested in `test:start-panel`.
 - **Functions that hear the call** (`callAudio` in what `register()` returns, since 2026-12-24):
   captions, or anything else that turns speech into something on the server. A call stays end to
   end: the browsers send their microphone's sound to the instance *in addition*, only while such a

@@ -1018,6 +1018,11 @@ function afterCallModule(): NonNullable<Extensions['modules']>[number] | undefin
   const on = enabledFeatures();
   return (ext.modules ?? []).find((m) => m.afterCall && m.features.some((f) => on.has(f.id)));
 }
+/** The module that adds to the start of a call (ports `StartPanel`), while its feature is on. */
+function startPanelModule(): NonNullable<Extensions['modules']>[number] | undefined {
+  const on = enabledFeatures();
+  return (ext.modules ?? []).find((m) => m.startPanel && m.features.some((f) => on.has(f.id)));
+}
 /** `afterCall` for a `ready`: this participant's ticket, when a page after the call is on. */
 function afterCallField(room: Room, p: Participant): { afterCall?: string } {
   return afterCallModule() ? { afterCall: ticketFor(room, p) } : {};
@@ -1305,6 +1310,9 @@ app.get('/capabilities', publicCors, (_req, res) => {
     // A module's page after the call (ports `AfterCallPage`), shown under the end message of a
     // call that was held. Null when none is on.
     afterCall: (() => { const m = afterCallModule(); return m ? { path: m.afterCall!.path } : null; })(),
+    // A module's content at the start of a call (ports `StartPanel`): the script the client
+    // imports. Null when none is on.
+    startPanel: (() => { const m = startPanelModule(); return m ? { script: m.startPanel!.script } : null; })(),
     // Who the wallet will name as asking, when that is not who the page appears to be (see
     // ./relying-party). The client states it above the QR code. Always present, so a client
     // never has to guess from the absence of a field whether disclosure applies.

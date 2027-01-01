@@ -80,6 +80,11 @@
       </div>
     </div>
 
+    <!-- A module's row at the start of a call, narrow screens only, where the side column is not
+         beside the form (ports StartPanel, app.js applyStartPanel). Below the head, not in it: the
+         head stays while the page scrolls, and a row that vanished from it moved the page. -->
+    <div id="start-row" class="start-row" hidden></div>
+
     <!-- Setup phase on wide screens in two columns: explainer text left (sticky), the
          actual forms/displays right. Collapses below the setup-columns breakpoint
          to the usual single column (see CSS). -->
@@ -568,7 +573,7 @@
       <summary><h2 data-i18n data-brand-product>Warum whosit?</h2></summary>
       <div class="strength">
         <span class="s-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
-        <div><h3 data-i18n>Beide können sich ausweisen</h3><p data-i18n>Geprüfte Namen aus dem Ausweis in der EUDI-Wallet statt selbst eingetippter. Das Gesicht im Bild wird nicht verglichen.</p></div>
+        <div><h3 data-i18n>Beide können sich ausweisen</h3><p><span data-i18n>Geprüfte Namen aus dem Ausweis in der EUDI-Wallet statt selbst eingetippter.</span> <span class="strength-limit" data-i18n>Das Gesicht im Bild wird nicht verglichen.</span></p></div>
       </div>
       <div class="strength">
         <span class="s-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
@@ -589,6 +594,9 @@
         <span class="s-ic gold"><svg viewBox="0 0 24 24" fill="#FFCC00" stroke="none" aria-hidden="true"><path d="M12 2.5l2.35 4.76 5.25.76-3.8 3.7.9 5.23L12 14.9l-4.7 2.47.9-5.23-3.8-3.7 5.25-.76L12 2.5z"/></svg></span>
         <div><h3 data-i18n>Europäischer Standard</h3><p data-i18n>Auf Basis von eIDAS 2.0 und der EUDI-Wallet. Kein Konto nötig – whosit läuft im Browser.</p></div>
       </div>
+      <!-- A module's content at the start of a call, wide screens only (ports StartPanel, app.js
+           applyStartPanel). Empty without such a module. -->
+      <div id="start-panel" class="start-panel" hidden></div>
     </details>
     </div><!-- /setup-columns -->
 

@@ -483,6 +483,35 @@ export interface AfterCallPage {
 }
 
 /**
+ * Content a module adds to the start of a call: before anybody has identified themselves, when a
+ * guest who only got a link wonders what this is. The core imports the script (an ES module, from
+ * the module's browser files) and hands it two places of its page:
+ *
+ *   panel   in the side column, below the core's own points; wide screens only
+ *   hint    one row below the head of the page; narrow screens only, where the side column is not
+ *           beside the form but below it. While something is in it, the card with the core's own
+ *           points is not shown there: `benefits()` returns them, to be shown where the hint leads
+ *
+ *   script  a path on this instance, e.g. /modules/<id>/panel.js. It exports
+ *           `mount({ panel, hint, benefits, facts })`, which may return
+ *           `{ update(facts), close() }`.
+ *   facts   { role: 'host' | 'guest', locale, brand, verifier, callAudio } — what the page shows
+ *           anyway; nothing about a person, no room.
+ *   update  when the facts may have changed; may be async. It can come more than once with the
+ *           same facts.
+ *   close   when the start is over: what the module laid over the page has to go then. The start
+ *           can come back (the guest leaves before the call): `update` follows, and a later
+ *           `close`.
+ *
+ * Until the script has loaded, and if it fails, the page stays as it is without a module. Not in
+ * an embedded call (that page is the embedder's) and not in the native app. One module's panel at
+ * a time: when two offer one, the first loaded wins and the loader says so.
+ */
+export interface StartPanel {
+  script: string;
+}
+
+/**
  * What an after-call ticket stands for — the call, never the person: no name, no room, no
  * address, no time of day.
  */
@@ -669,6 +698,8 @@ export interface Extensions {
   hostSignIn?: HostSignInLink;
   /** A page after the call (see AfterCallPage, AfterCallPort). Optional. */
   afterCall?: AfterCallPage;
+  /** Content at the start of a call (see StartPanel). Optional. */
+  startPanel?: StartPanel;
   /** Functions that need to hear the call (see CallAudioFunction). Optional. */
   callAudio?: CallAudioFunction[];
   /** The catalog of further credentials a host may request (../credential-catalog) — only a

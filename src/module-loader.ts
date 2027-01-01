@@ -235,12 +235,18 @@ export async function loadExtensions(): Promise<Extensions> {
     const loaded: LoadedModule = { ...m, spec: r.spec, clientAssetsDir: ext?.clientAssetsDir, routes: typeof ext?.routes === 'function' ? ext.routes : undefined,
       actions: Array.isArray(ext?.actions) ? ext.actions.filter((a) => a && typeof a.id === 'string' && typeof a.choices === 'function' && typeof a.path === 'function') : undefined,
       hostSignIn: hostSignInLink(m.id, ext?.hostSignIn), afterCall: afterCallPage(m.id, ext?.afterCall),
-      callAudio: callAudioFunctions(m.id, ext?.callAudio) };
+      callAudio: callAudioFunctions(m.id, ext?.callAudio), startPanel: startPanel(m.id, ext?.startPanel) };
     // One page after a call: a second would stand under the first and ask the same person twice.
     const first = loaded.afterCall && merged.modules!.find((x) => x.afterCall);
     if (first) {
       console.warn(`[modules] "${m.id}": afterCall ignored — "${first.id}" already shows a page after the call`);
       loaded.afterCall = undefined;
+    }
+    // One panel at the start: the place is one column, and the page has to stay quick to read.
+    const panelOf = loaded.startPanel && merged.modules!.find((x) => x.startPanel);
+    if (panelOf) {
+      console.warn(`[modules] "${m.id}": startPanel ignored — "${panelOf.id}" already adds to the start of a call`);
+      loaded.startPanel = undefined;
     }
     merged.modules!.push(loaded);
     console.log(`[modules] loaded ${m.id}@${m.version} from "${r.spec}" — features: [${declared.join(', ') || 'none'}]`
@@ -249,6 +255,7 @@ export async function loadExtensions(): Promise<Extensions> {
       + (loaded.actions?.length ? `, actions [${loaded.actions.map((a) => a.id).join(', ')}]` : '')
       + (loaded.hostSignIn ? `, host sign-in "${loaded.hostSignIn.label}"` : '')
       + (loaded.afterCall ? `, page after the call ${loaded.afterCall.path}` : '')
+      + (loaded.startPanel ? `, content at the start ${loaded.startPanel.script}` : '')
       + (loaded.callAudio?.length ? `, hears the call for [${loaded.callAudio.map((f) => f.id).join(', ')}]` : ''));
   }
 
@@ -269,6 +276,17 @@ function afterCallPage(id: string, raw: unknown): import('./core/ports').AfterCa
     return undefined;
   }
   return { path: p };
+}
+
+/** A module's content at the start (ports `StartPanel`), checked: a script on this instance. */
+function startPanel(id: string, raw: unknown): import('./core/ports').StartPanel | undefined {
+  if (raw === undefined) return undefined;
+  const s = typeof (raw as { script?: unknown })?.script === 'string' ? (raw as { script: string }).script : '';
+  if (!localPath(s) || !/\.m?js$/.test(s)) {
+    console.warn(`[modules] "${id}": startPanel ignored (the path of a script on this instance expected)`);
+    return undefined;
+  }
+  return { script: s };
 }
 
 /** A module's functions that hear the call (ports `CallAudioFunction`), checked: without a name and

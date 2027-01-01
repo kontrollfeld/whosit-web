@@ -75,6 +75,7 @@ let hostSignInLinks = [];
 /** A module's page after the call (capabilities `afterCall.path`), and this call's ticket for it
  *  (from `ready`). Both needed; shown only after a call that was held. */
 let afterCallPath = null;
+let startPanelScript = null; // /capabilities `startPanel`: a module's content at the start (see applyStartPanel)
 let callAudioOffers = []; // /capabilities `callAudio`: functions of a module that hear the call (see callAudioUi)
 let afterCallTicket = null;
 // The host's sign-in for this tab, on an instance with a host list (src/host-session.ts): kept in
@@ -182,6 +183,8 @@ async function refreshCaps() {
       callAudioOffers = Array.isArray(j.callAudio) ? j.callAudio.filter((f) => f && typeof f.key === 'string' && typeof f.label === 'string' && typeof f.text === 'string') : [];
       const ac = j.afterCall && typeof j.afterCall.path === 'string' ? j.afterCall.path : '';
       afterCallPath = ac.startsWith('/') && !ac.startsWith('//') ? ac : null;
+      const sp = j.startPanel && typeof j.startPanel.script === 'string' ? j.startPanel.script : '';
+      startPanelScript = sp.startsWith('/') && !sp.startsWith('//') ? sp : null;
     }
   } catch { /* keep defaults (all off, local whitelist mirror) */ }
   applyCapabilities();
@@ -192,6 +195,7 @@ async function refreshCaps() {
   applyOperatorUi();
   i18nReady.then(applyTestInstance); // after the operator's wording is in
   applyCallAudioOffers();
+  applyStartPanel();
   refreshCredCatalog(); // credential catalog — no-op when none is configured
 }
 /**
@@ -1730,6 +1734,70 @@ function applyCallAudioOffers() {
   updateActionButton();
 }
 
+// ---- a module's content at the start of a call (capabilities `startPanel`, ports StartPanel) ----
+// A script from this instance fills the lower part of the side column (#start-panel) and, on
+// narrow screens, a row below the head (#start-row). Everything stays as it is until it has loaded,
+// and when it fails. Not where the page is someone else's (embedded) and not in the app.
+let startPanelUi = null;
+let startPanelLoading = false;
+function startPanelFacts() {
+  const invited = inviteCfg ? inviteCfg.role !== 'host' : roomArrival() === 'invited';
+  const brand = window.EUDI_BRANDING && window.EUDI_BRANDING.name;
+  return {
+    role: (myRole ? myRole === 'callee' : invited) ? 'guest' : 'host',
+    locale: document.documentElement.lang || 'de', brand: brand || null,
+    verifier: !verifierOff, callAudio: callAudioOffers.length > 0,
+  };
+}
+/** The page's own points ("Warum whosit?") as a copy, for a place the side column is not in. */
+function startBenefits() {
+  const box = document.createElement('div');
+  for (const s of document.querySelectorAll('#app-strengths > .strength')) box.append(s.cloneNode(true));
+  for (const el of box.querySelectorAll('[id]')) el.removeAttribute('id');
+  return box;
+}
+async function applyStartPanel() {
+  if (!startPanelScript || startPanelUi || startPanelLoading || isNativeApp() || isEmbedded || soloMode || document.body.classList.contains('pair-mode')) return;
+  startPanelLoading = true;
+  const panel = $('start-panel'), hint = $('start-row');
+  try {
+    await i18nReady;
+    const mod = await import(new URL(apiUrl(startPanelScript.replace(/^\/+/, '')), location.href).href);
+    startPanelUi = (await mod.mount({ panel, hint, benefits: startBenefits, facts: startPanelFacts() })) || {};
+    await updateStartPanel(); // the role may have become known meanwhile
+  } catch (e) {
+    console.warn('start panel unavailable:', e && e.message);
+    panel.replaceChildren(); hint.replaceChildren();
+    startPanelUi = null; startPanelScript = null;
+  }
+  startPanelLoading = false;
+  showStartPanel();
+  followStart(); // and the start may be over
+}
+/** Shown while something is in it: an empty place must not leave a line or hide the card. */
+function showStartPanel() {
+  for (const [id, cls] of [['start-panel', 'has-start-panel'], ['start-row', 'has-start-row']]) {
+    const filled = $(id).childElementCount > 0;
+    $(id).hidden = !filled;
+    document.body.classList.toggle(cls, filled);
+  }
+}
+async function updateStartPanel() {
+  if (!startPanelUi) return;
+  try { await startPanelUi.update?.(startPanelFacts()); } catch (e) { console.warn('start panel:', e && e.message); }
+  showStartPanel();
+}
+/** The start is over, or it is back (the guest left before the call): each told once. */
+let startPanelOver = false;
+function followStart() {
+  const over = !document.body.classList.contains('pre-start');
+  if (!startPanelUi || over === startPanelOver) return;
+  startPanelOver = over;
+  if (!over) { updateStartPanel(); return; }
+  try { startPanelUi.close?.(); } catch (e) { console.warn('start panel:', e && e.message); }
+  showStartPanel();
+}
+
 // ---- channel binding ----
 // The DTLS fingerprint has to be fixed BEFORE the wallet request, otherwise it cannot be signed
 // along with it. Normally it only comes into being with the SDP offer — so we bring the
@@ -1969,6 +2037,7 @@ function handle(msg) {
       myPeerId = msg.peerId || myPeerId;
       if (myRole === 'callee') { setupBox.hidden = true; shareBox.hidden = true; }
       postToParent('joined', { role: msg.role });
+      updateStartPanel();
       if (typeof msg.protocol === 'number' && msg.protocol > PAGE_PROTOCOL) showUpdateNotice();
       break;
     case 'room-full':
@@ -2706,6 +2775,7 @@ function renderStatus(msg) {
   updateChips(msg);
   // "Warum whosit?" only at the start (see .app-strengths in style.css).
   document.body.classList.toggle('pre-start', isHost() ? !peerPresent : !msg.self.verified);
+  followStart();
   // Reset before the phase branches take effect — renderStatus returns early in several places,
   // so no highlight from an earlier phase is left standing.
   setActiveCard(null);
@@ -4149,6 +4219,7 @@ function showEnded(message) {
   // ended page and keep the participant chips hidden, and the stepper would still say
   // "Verbunden". The chips stay — greyed — as the record of whom you spoke with.
   document.body.classList.remove('in-call', 'trust-open', 'pre-start');
+  followStart();
   document.body.classList.add('call-ended');
   hideStepper();
   restRing();

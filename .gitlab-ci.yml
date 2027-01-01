@@ -90,6 +90,8 @@ test:
     - npm run test:startup
     - npm run test:editions
     - npm run test:modules
+    # A module's content at the start of a call: announced only while on, and only a local script.
+    - npm run test:start-panel
     - npm run test:webhook
     # Zero retention at the verifier: the session holding the claims is deleted right after use.
     - npm run test:purge
