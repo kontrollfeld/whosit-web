@@ -2151,6 +2151,9 @@ function newRoomAllowed(ip: string, now = Date.now()): boolean {
 }
 
 wss.on('connection', (ws, request) => {
+  // First, before any return: an 'error' nobody listens to ends the process. The library closes
+  // the connection itself after one, and 'close' cleans up below.
+  ws.on('error', (e) => console.warn('websocket:', (e as NodeJS.ErrnoException).code || e.message));
   const ip = limitKey(clientIp(request as any));
   const open = (wsPerIp.get(ip) ?? 0) + 1;
   if (WS_PER_IP && open > WS_PER_IP) {

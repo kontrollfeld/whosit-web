@@ -73,6 +73,20 @@ try {
   await sleep(500);
 
   console.log('\nThe server is still there, and so is the call');
+  // What the library itself refuses never reaches the handler: too large, or not a frame at all.
+  for (const [what, send] of [
+    ['a message over the limit', (ws) => ws.send('x'.repeat(300 * 1024))],
+    ['bytes that are no frame', (ws) => ws._socket.write(Buffer.from([0xff, 0xff, 0xff, 0xff]))],
+  ]) {
+    let s;
+    try { s = await open(); } catch (e) { check(`server still accepts connections before ${what}`, false, e.message); break; }
+    const closed = new Promise((r) => { s.ws.on('close', () => r(true)); setTimeout(() => r(false), 3000); });
+    s.ws.on('error', () => {});
+    send(s.ws);
+    check(`${what}: that connection is closed`, await closed);
+    await sleep(200);
+    check(`${what}: the server goes on`, app.exitCode === null && !log.join('').includes("Unhandled 'error'"), log.join('').slice(-400));
+  }
   check('the process is running', app.exitCode === null, `exit ${app.exitCode}\n${log.join('').slice(-800)}`);
   let health = null;
   try { health = await (await fetch(`http://127.0.0.1:${PORT}/health`)).json(); } catch {}
